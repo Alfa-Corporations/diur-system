@@ -6,7 +6,7 @@ import socketService from '../services/socketService';
 import { usePermissions } from '../hooks/permissions';
 import apiService from '../services/apiService';
 import PushNotificationSettings from './PushNotificationSettings';
-import InstallAppButton from './InstallAppButton';
+//import InstallAppButton from './InstallAppButton';
 
 /**
  * Componente Dashboard
