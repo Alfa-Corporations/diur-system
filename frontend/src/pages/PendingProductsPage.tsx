@@ -487,7 +487,7 @@ const PendingProductsPage: React.FC = () => {
                           disabled={creatingInvoices || !isAdmin}
                         />
                       </td>
-                      <td data-label='Fecha'>{new Date(order.createdAt).toLocaleDateString()}</td>
+                      <td data-label='Fecha y hora'>{new Date(order.createdAt).toLocaleString()}</td>
                     </tr>
                   );
                 })}

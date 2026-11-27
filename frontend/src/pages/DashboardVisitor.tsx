@@ -46,6 +46,7 @@ const DashboardVisitor: React.FC = () => {
   const canDeleteCustomers = isAdmin || hasPermission('eliminar_clientes');
   const canCreateOrders = isAdmin || hasPermission('crear_orden');
   const canReadOrders = isAdmin || hasPermission('leer_orden');
+  const canReadInvoices = isAdmin || hasPermission('leer_factura');
   const canAccessReceivables = isAdmin || hasPermission('leer_factura') || hasPermission('actualizar_factura');
   const canManageVisits = isAdmin || hasPermission('gestionar_visitas');
   const canReadVisits = isAdmin || hasPermission('leer_visitas');
@@ -80,8 +81,7 @@ const DashboardVisitor: React.FC = () => {
     province: '',
     country: ''
   });
-  const [savedVisitAddress, setSavedVisitAddress] = useState<VisitAddress | null>(null);
-  const [editVisitAddress, setEditVisitAddress] = useState(false);
+  const [savedCountry, setSavedCountry] = useState('');
 
   useEffect(() => {
     if (!user) return;
@@ -89,19 +89,13 @@ const DashboardVisitor: React.FC = () => {
       const storedAddress = localStorage.getItem(getVisitAddressStorageKey(user.id));
       if (storedAddress) {
         const parsedAddress: unknown = JSON.parse(storedAddress);
-        if (
-          parsedAddress &&
-          typeof parsedAddress === 'object' &&
-          ['street', 'city', 'province', 'country'].every(key => {
-            const value = (parsedAddress as Record<string, unknown>)[key];
-            return typeof value === 'string' && value.trim().length > 0;
-          })
-        ) {
-          setSavedVisitAddress(parsedAddress as VisitAddress);
-        }
+        const country = parsedAddress && typeof parsedAddress === 'object'
+          ? (parsedAddress as Record<string, unknown>).country
+          : undefined;
+        if (typeof country === 'string') setSavedCountry(country.trim());
       }
     } catch {
-      setError('No se pudieron recuperar los datos de ubicación guardados en este dispositivo.');
+      setError('No se pudo recuperar el país guardado en este dispositivo.');
     }
   }, [user]);
 
@@ -166,7 +160,6 @@ const DashboardVisitor: React.FC = () => {
     setError('');
     setNotice('');
     setStep('select');
-    setEditVisitAddress(false);
     setCode('');
     setCustomerForm({
       name: '',
@@ -181,16 +174,15 @@ const DashboardVisitor: React.FC = () => {
 
   const chooseCustomer = useCallback((selected: Customer) => {
     setCustomer(selected);
-    setVisitAddress(savedVisitAddress || {
-      street: selected.address || '',
-      city: '',
-      province: '',
-      country: ''
+    setVisitAddress({
+      street: selected.address?.trim() || '',
+      city: selected.city?.trim() || '',
+      province: selected.province?.trim() || '',
+      country: savedCountry
     });
-    setEditVisitAddress(!savedVisitAddress);
     setStep('location');
     setError('');
-  }, [savedVisitAddress]);
+  }, [savedCountry]);
 
   const resolveCustomer = useCallback((rawCode: string) => {
     let lookup = rawCode.trim();
@@ -256,8 +248,12 @@ const DashboardVisitor: React.FC = () => {
       });
       setCustomers(previous => [...previous, created]);
       setCustomer(created);
-      setVisitAddress(savedVisitAddress || { street: created.address || '', city: '', province: '', country: '' });
-      setEditVisitAddress(!savedVisitAddress);
+      setVisitAddress({
+        street: created.address?.trim() || '',
+        city: created.city?.trim() || '',
+        province: created.province?.trim() || '',
+        country: savedCountry
+      });
       setStep('location');
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : 'No se pudo crear el cliente.');
@@ -297,11 +293,19 @@ const DashboardVisitor: React.FC = () => {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude
         });
-        setSavedVisitAddress(visitAddress);
+        const updatedCustomer = {
+          ...customer,
+          address: customer.address?.trim() || visitAddress.street.trim(),
+          city: customer.city?.trim() || visitAddress.city.trim(),
+          province: customer.province?.trim() || visitAddress.province.trim()
+        };
+        setCustomer(updatedCustomer);
+        setCustomers(previous => previous.map(item => item.id === customer.id ? updatedCustomer : item));
+        setSavedCountry(visitAddress.country.trim());
         try {
-          if (user) localStorage.setItem(getVisitAddressStorageKey(user.id), JSON.stringify(visitAddress));
+          if (user) localStorage.setItem(getVisitAddressStorageKey(user.id), JSON.stringify({ country: visitAddress.country.trim() }));
         } catch {
-          setNotice('Visita iniciada. No se pudieron guardar los datos de dirección para la próxima visita.');
+          setNotice('Visita iniciada. No se pudo guardar el país para la próxima visita.');
         }
         setActiveVisit(visit);
         setShowVisit(false);
@@ -396,6 +400,10 @@ const DashboardVisitor: React.FC = () => {
     `${item.name} ${item.identificationNumber || ''} ${item.id}`.toLocaleLowerCase().includes(code.trim().toLocaleLowerCase())
   );
   const filteredOrders = orders.filter(order => orderFilter === 'all' || order.status === orderFilter);
+  const hasMissingVisitAddress = !customer?.address?.trim() ||
+    !customer?.city?.trim() ||
+    !customer?.province?.trim() ||
+    !savedCountry.trim();
 
   if (!user) return null;
 
@@ -433,8 +441,9 @@ const DashboardVisitor: React.FC = () => {
           <div className='visitor-action-grid'>
             {canCreateOrders && <Link className='visitor-action-card' to={`/orders/sale?customerId=${customer.id}`}><span className='visitor-action-icon'>＋</span><strong>Nueva orden</strong><small>Registrar un pedido para este cliente</small></Link>}
             {canAccessReceivables && <Link className='visitor-action-card' to={`/accounts-receivable?customerId=${customer.id}`}><span className='visitor-action-icon'>＄</span><strong>Cobrar</strong><small>Consultar cuentas y registrar abonos</small></Link>}
+            {canReadInvoices && <Link className='visitor-action-card' to={`/invoices?customerId=${customer.id}`}><span className='visitor-action-icon'>▧</span><strong>Facturas</strong><small>Consultar las facturas de este cliente</small></Link>}
             {canUpdateCustomers && <button className='visitor-action-card' onClick={openEdit}><span className='visitor-action-icon'>✎</span><strong>Modificar información</strong><small>Actualizar datos del cliente</small></button>}
-            {canReadOrders && <button className='visitor-action-card' onClick={() => navigate('/orders/dashboard')}><span className='visitor-action-icon'>▤</span><strong>Órdenes del cliente</strong><small>Ver pendientes, listas y canceladas</small></button>}
+            {canReadOrders && <button className='visitor-action-card' onClick={() => navigate(`/orders/dashboard?customerId=${customer.id}`)}><span className='visitor-action-icon'>▤</span><strong>Órdenes del cliente</strong><small>Ver pendientes, listas y canceladas</small></button>}
           </div>
 
           {canReadOrders && (
@@ -448,7 +457,7 @@ const DashboardVisitor: React.FC = () => {
               {filteredOrders.length ? filteredOrders.map(order => (
                 <div className='visitor-order-row' key={order.id}>
                   <span className='visitor-order-icon'>▤</span>
-                  <div className='visitor-order-info'><strong>Orden #{order.id}</strong><small>{new Date(order.createdAt).toLocaleDateString()}</small></div>
+                  <div className='visitor-order-info'><strong>Orden #{order.id}</strong><small>{new Date(order.createdAt).toLocaleString()}</small></div>
                   <Badge bg={order.status === 'completado' ? 'success' : order.status === 'cancelado' ? 'danger' : 'warning'} text={order.status === 'pendiente' ? 'dark' : undefined}>{order.status}</Badge>
                   {hasPermission('ver_totales') || isAdmin ? <strong>${Number(order.total).toFixed(2)}</strong> : null}
                 </div>
@@ -572,19 +581,35 @@ const DashboardVisitor: React.FC = () => {
             <Form onSubmit={startVisit}>
               <Alert variant='info'>
                 Cliente: <strong>{customer?.name}</strong>. El GPS es obligatorio y registrará la ubicación exacta de esta visita.
-                {!editVisitAddress && savedVisitAddress && <span className='d-block mt-1'>Usaremos la dirección administrativa guardada en este dispositivo: {savedVisitAddress.city}, {savedVisitAddress.province}, {savedVisitAddress.country}.</span>}
+                {customer?.city?.trim() && customer?.province?.trim() && <span className='d-block mt-1'>Cantón y provincia guardados para este cliente: {customer.city}, {customer.province}.</span>}
               </Alert>
-              {editVisitAddress ? (
-                <>
-                  <Form.Group className='mb-3'><Form.Label>Calle y número *</Form.Label><Form.Control required value={visitAddress.street} onChange={event => setVisitAddress({ ...visitAddress, street: event.target.value })} /></Form.Group>
-                  <div className='row'>
-                    <Form.Group className='col-md-4 mb-3'><Form.Label>Cantón *</Form.Label><Form.Control required value={visitAddress.city} onChange={event => setVisitAddress({ ...visitAddress, city: event.target.value })} /></Form.Group>
-                    <Form.Group className='col-md-4 mb-3'><Form.Label>Provincia *</Form.Label><Form.Control required value={visitAddress.province} onChange={event => setVisitAddress({ ...visitAddress, province: event.target.value })} /></Form.Group>
-                    <Form.Group className='col-md-4 mb-3'><Form.Label>País *</Form.Label><Form.Control required value={visitAddress.country} onChange={event => setVisitAddress({ ...visitAddress, country: event.target.value })} /></Form.Group>
-                  </div>
-                </>
-              ) : (
-                <Button type='button' variant='link' className='p-0 mb-3' onClick={() => setEditVisitAddress(true)}>Editar dirección administrativa</Button>
+              {hasMissingVisitAddress && (
+                <div className='row'>
+                  {!customer?.address?.trim() && (
+                    <Form.Group className='col-md-6 mb-3'>
+                      <Form.Label>Calle y número *</Form.Label>
+                      <Form.Control required value={visitAddress.street} onChange={event => setVisitAddress({ ...visitAddress, street: event.target.value })} />
+                    </Form.Group>
+                  )}
+                  {!customer?.city?.trim() && (
+                    <Form.Group className='col-md-6 mb-3'>
+                      <Form.Label>Cantón *</Form.Label>
+                      <Form.Control required value={visitAddress.city} onChange={event => setVisitAddress({ ...visitAddress, city: event.target.value })} />
+                    </Form.Group>
+                  )}
+                  {!customer?.province?.trim() && (
+                    <Form.Group className='col-md-6 mb-3'>
+                      <Form.Label>Provincia *</Form.Label>
+                      <Form.Control required value={visitAddress.province} onChange={event => setVisitAddress({ ...visitAddress, province: event.target.value })} />
+                    </Form.Group>
+                  )}
+                  {!savedCountry.trim() && (
+                    <Form.Group className='col-md-6 mb-3'>
+                      <Form.Label>País *</Form.Label>
+                      <Form.Control required value={visitAddress.country} onChange={event => setVisitAddress({ ...visitAddress, country: event.target.value })} />
+                    </Form.Group>
+                  )}
+                </div>
               )}
               <div className='d-flex justify-content-between'><Button variant='light' onClick={() => setStep('select')}>Volver</Button><Button type='submit' disabled={busy}>{busy ? <><Spinner size='sm' className='me-2' />Obteniendo ubicación…</> : 'Registrar llegada y abrir cliente'}</Button></div>
             </Form>

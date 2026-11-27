@@ -4,7 +4,16 @@ const InvoiceService = require('../services/InvoiceService');
 class AccountsReceivableController {
   async listPending(req, res) {
     try {
-      const accounts = await AccountsReceivableRepository.findPending();
+      const { customerId } = req.query;
+      let parsedCustomerId;
+      if (customerId !== undefined) {
+        parsedCustomerId = Number(customerId);
+        if (!Number.isSafeInteger(parsedCustomerId) || parsedCustomerId <= 0) {
+          return res.status(400).json({ message: 'customerId debe ser un entero positivo' });
+        }
+      }
+
+      const accounts = await AccountsReceivableRepository.findPending(parsedCustomerId);
       console.log('[DEBUG] listPending retrieved', accounts.length, 'accounts');
       res.json({ accounts });
     } catch (error) {

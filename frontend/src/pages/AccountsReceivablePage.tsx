@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiService from '../services/apiService';
 import { useAppSelector } from '../hooks/redux';
@@ -18,7 +18,8 @@ const AccountsReceivablePage: React.FC = () => {
   const { hasPermission } = usePermissions();
   const canPay = user?.role === 'admin' || hasPermission('actualizar_factura');
   const canViewTotals = user?.role === 'admin' || hasPermission('ver_totales');
-  const customerFilterId = Number(new URLSearchParams(window.location.search).get('customerId')) || null;
+  const requestedCustomerId = Number(new URLSearchParams(window.location.search).get('customerId'));
+  const customerFilterId = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0 ? requestedCustomerId : undefined;
   const [accounts, setAccounts] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [payingId, setPayingId] = useState<number | null>(null);
@@ -30,10 +31,10 @@ const AccountsReceivablePage: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<string>('cash');
   const [paymentReference, setPaymentReference] = useState<string>('');
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiService.getAccountsReceivable();
+      const res = await apiService.getAccountsReceivable({ customerId: customerFilterId });
       console.log(res.accounts);
       setAccounts(res.accounts || []);
     } catch (err) {
@@ -47,11 +48,11 @@ const AccountsReceivablePage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [customerFilterId]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   const openAccount = (acc: any) => {
     setSelectedAccount(acc);
@@ -148,7 +149,7 @@ const AccountsReceivablePage: React.FC = () => {
         <div className='row row-cols-1 row-cols-md-2 g-3'>
           {accounts
             .filter(acc => {
-              if (customerFilterId && Number(acc.customerId) !== customerFilterId) return false;
+              if (customerFilterId !== undefined && Number(acc.customerId) !== customerFilterId) return false;
               const term = search.trim().toLowerCase();
               if (!term) return true;
               const name = (acc.customer?.name || acc.customerName || '').toLowerCase();
@@ -189,7 +190,7 @@ const AccountsReceivablePage: React.FC = () => {
                       <button className='btn btn-sm btn-primary' onClick={() => openAccount(acc)}>
                         {canPay ? 'Ver / Abonar' : 'Ver cuenta'}
                       </button>
-                      <button className='btn btn-sm btn-outline-secondary' onClick={() => navigate('/invoices')}>
+                      <button className='btn btn-sm btn-outline-secondary' onClick={() => navigate(customerFilterId ? `/invoices?customerId=${customerFilterId}` : '/invoices')}>
                         Ver facturas
                       </button>
                     </div>

@@ -20,23 +20,27 @@ const OrdersDashboardPage: React.FC = () => {
 
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [filterType, setFilterType] = useState<'all' | 'compra' | 'venta'>('all');
+  const requestedCustomerId = Number(searchParams.get('customerId'));
+  const customerFilterId = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0 ? requestedCustomerId : undefined;
 
   const loadOrders = useCallback(async () => {
     dispatch(fetchOrdersStart());
     try {
       let ordersData;
       if (isOnline) {
-        const response = await apiService.getOrders();
+        const response = await apiService.getOrders({ customerId: customerFilterId });
         ordersData = response.orders;
         localDBService.saveOrders(ordersData);
       } else {
-        ordersData = await localDBService.getOrders();
+        ordersData = (await localDBService.getOrders()).filter(order =>
+          customerFilterId === undefined || order.customerId === customerFilterId
+        );
       }
       dispatch(fetchOrdersSuccess({ orders: ordersData, totalCount: ordersData.length }));
     } catch {
       dispatch(fetchOrdersFailure('Error al cargar pedidos'));
     }
-  }, [dispatch, isOnline]);
+  }, [customerFilterId, dispatch, isOnline]);
 
   useEffect(() => {
     void loadOrders();
@@ -64,13 +68,21 @@ const OrdersDashboardPage: React.FC = () => {
   const statuses: Order['status'][] = ['pendiente', 'parcial', 'completado', 'cancelado'];
   const requestedStatus = statuses.includes(rawStatus as Order['status']) ? rawStatus : null;
   const filteredOrders = orders.filter(order =>
+    (customerFilterId === undefined || order.customerId === customerFilterId) &&
     (filterType === 'all' || (filterType === 'compra' ? order.type === 'compra' : order.type !== 'compra')) &&
     (!requestedStatus || order.status === requestedStatus)
   );
-  const filterByStatus = (status?: Order['status']) => setSearchParams(status ? { status } : {});
+  const filterByStatus = (status?: Order['status']) => {
+    const params = new URLSearchParams(searchParams);
+    if (status) params.set('status', status);
+    else params.delete('status');
+    setSearchParams(params);
+  };
   const filterByType = (type: 'all' | 'compra' | 'venta') => {
     setFilterType(type);
-    setSearchParams({});
+    const params = new URLSearchParams(searchParams);
+    params.delete('status');
+    setSearchParams(params);
   };
 
   const getStatusBadge = (status: Order['status']) => {
@@ -192,7 +204,7 @@ const OrdersDashboardPage: React.FC = () => {
               <th>Cliente/Proveedor</th>
               <th>Total</th>
               <th>Estados de Productos</th>
-              <th>Fecha</th>
+              <th>Fecha y hora</th>
             </tr>
           </thead>
           <tbody>
@@ -215,7 +227,7 @@ const OrdersDashboardPage: React.FC = () => {
                     ))}
                   </div>
                 </td>
-                <td>{new Date(order.createdAt).toLocaleDateString()}</td>
+                <td>{new Date(order.createdAt).toLocaleString()}</td>
               </tr>
             ))}
           </tbody>

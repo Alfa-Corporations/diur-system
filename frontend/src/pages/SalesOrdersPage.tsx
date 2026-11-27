@@ -28,12 +28,13 @@ const WholesaleSalesPage: React.FC = () => {
   const canCancelOrder = user?.role === 'admin' || hasPermission('cancelar_orden');
   const canCreateInvoice = user?.role === 'admin' || hasPermission('crear_factura');
   const requestedCustomerId = Number(new URLSearchParams(window.location.search).get('customerId'));
+  const isCustomerPreselected = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0;
 
-  const [showCreateModal, setShowCreateModal] = useState(canCreateOrder && requestedCustomerId > 0);
+  const [showCreateModal, setShowCreateModal] = useState(canCreateOrder && isCustomerPreselected);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [orderItems, setOrderItems] = useState<Array<{ productId: number; quantity: number }>>([]);
   const [orderNote, setOrderNote] = useState('');
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(requestedCustomerId > 0 ? requestedCustomerId : null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(isCustomerPreselected ? requestedCustomerId : null);
   const [invoiceQuantities, setInvoiceQuantities] = useState<{ [key: number]: number }>({});
   const [invoicePriceTier, setInvoicePriceTier] = useState<{ [key: number]: 1 | 2 | 3 }>({});
   const [invoiceLoading, setInvoiceLoading] = useState(false);
@@ -104,14 +105,17 @@ const WholesaleSalesPage: React.FC = () => {
   const loadOrders = useCallback(async () => {
     dispatch(fetchOrdersStart());
     try {
-      const res = await apiService.getOrders({ type: 'venta al mayor' });
+      const res = await apiService.getOrders({
+        type: 'venta al mayor',
+        customerId: isCustomerPreselected ? requestedCustomerId : undefined
+      });
       dispatch(fetchOrdersSuccess({ orders: res.orders, totalCount: res.orders.length }));
       return res.orders;
     } catch {
       dispatch(fetchOrdersFailure('Error al cargar pedidos'));
       return [];
     }
-  }, [dispatch]);
+  }, [dispatch, isCustomerPreselected, requestedCustomerId]);
 
   const loadProducts = useCallback(async () => {
     dispatch(fetchProductsStart());
@@ -363,14 +367,16 @@ const WholesaleSalesPage: React.FC = () => {
         </div>
       ) : (
         <div className='d-flex flex-column gap-3'>
-          {orders.map(order => (
+          {orders
+            .filter(order => !isCustomerPreselected || order.customerId === requestedCustomerId)
+            .map(order => (
             <div key={order.id} className='border rounded p-3 shadow-sm'>
               {/* Header */}
               <div className='d-flex justify-content-between align-items-center mb-2'>
                 <div>
                   <strong>Venta #{order.id}</strong>
                   <div className='text-muted' style={{ fontSize: '0.85rem' }}>
-                    {new Date(order.createdAt).toLocaleDateString()}
+                    {new Date(order.createdAt).toLocaleString()}
                   </div>
                 </div>
 
@@ -453,24 +459,26 @@ const WholesaleSalesPage: React.FC = () => {
         <Modal.Body>
           <Form>
             {/* 🔵 CLIENTE */}
-            <Form.Group className='mb-3'>
-              <Form.Label>Cliente</Form.Label>
-              <Form.Select
-                value={selectedCustomerId || ''}
-                onChange={e => {
-                  const id = parseInt(e.target.value);
-                  setSelectedCustomerId(id);
-                  setOrderItems([]);
-                }}
-              >
-                <option value=''>Seleccionar cliente</option>
-                {customers.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Form.Select>
-            </Form.Group>
+            {!isCustomerPreselected && (
+              <Form.Group className='mb-3'>
+                <Form.Label>Cliente</Form.Label>
+                <Form.Select
+                  value={selectedCustomerId || ''}
+                  onChange={e => {
+                    const id = parseInt(e.target.value);
+                    setSelectedCustomerId(id);
+                    setOrderItems([]);
+                  }}
+                >
+                  <option value=''>Seleccionar cliente</option>
+                  {customers.map(c => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Form.Select>
+              </Form.Group>
+            )}
             <Form.Group className='mb-3'>
               <Form.Label htmlFor='sales-order-note'>Nota adicional (opcional)</Form.Label>
               <Form.Control

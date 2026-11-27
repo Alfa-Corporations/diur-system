@@ -12,9 +12,14 @@ const hendleError = require('./middlewares/error.middleware');
 
 const app = express();
 
+app.use(cors({
+    origin: true,
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+}));
 app.use(express.json({ limit: '4mb' }));
 app.use(morgan('dev'));
-app.use(cors());
 app.use('/media/products', express.static(path.resolve(__dirname, '../uploads/products'), {
     immutable: true,
     maxAge: '7d',
@@ -26,6 +31,8 @@ db.sync({ force: false, alter: process.env.NODE_ENV !== 'production' })
         console.log('Database synchronized');
         if (process.env.NODE_ENV === 'production') {
             await db.query('ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "mustChangePassword" BOOLEAN NOT NULL DEFAULT FALSE');
+            await db.query('ALTER TABLE "customers" ADD COLUMN IF NOT EXISTS "city" VARCHAR(255)');
+            await db.query('ALTER TABLE "customers" ADD COLUMN IF NOT EXISTS "province" VARCHAR(255)');
             await db.query('ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "note" TEXT');
             await db.query('ALTER TABLE "order_items" ADD COLUMN IF NOT EXISTS "quantityLoaded" INTEGER NOT NULL DEFAULT 0');
             await db.query('ALTER TABLE "order_items" ADD COLUMN IF NOT EXISTS "dispatchStatus" VARCHAR(20) NOT NULL DEFAULT \'pendiente\'');

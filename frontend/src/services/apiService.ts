@@ -807,7 +807,7 @@ class ApiService {
     };
   }
 
-  async createCustomer(data: { name: string; address?: string; phone?: string; email?: string; identificationType?: 'none' | 'cedula' | 'ruc' | 'passport'; identificationNumber?: string | number; isFinalConsumer?: boolean }): Promise<Customer> {
+  async createCustomer(data: { name: string; address?: string; city?: string; province?: string; phone?: string; email?: string; identificationType?: 'none' | 'cedula' | 'ruc' | 'passport'; identificationNumber?: string | number; isFinalConsumer?: boolean }): Promise<Customer> {
     if (this.isOffline()) {
       const now = new Date().toISOString();
       const customer: Customer = {
@@ -831,6 +831,8 @@ class ApiService {
     data: {
       name?: string;
       address?: string;
+      city?: string;
+      province?: string;
       phone?: string;
       email?: string;
       identificationType?: 'none' | 'cedula' | 'ruc' | 'passport';
@@ -897,6 +899,20 @@ class ApiService {
   }
 
   async startVisit(data: Pick<Visit, 'customerId' | 'visitDate' | 'latitude' | 'longitude' | 'street' | 'city' | 'province' | 'country'>): Promise<Visit> {
+    const saveCustomerVisitAddress = async (customer: Customer) => {
+      const updates: Partial<Customer> = {};
+      if (!customer.address?.trim()) updates.address = data.street.trim();
+      if (!customer.city?.trim()) updates.city = data.city.trim();
+      if (!customer.province?.trim()) updates.province = data.province.trim();
+      if (Object.keys(updates).length === 0) return;
+
+      await localDBService.saveCustomer({
+        ...customer,
+        ...updates,
+        updatedAt: new Date().toISOString(),
+      });
+    };
+
     if (this.isOffline()) {
       const user = this.getStoredUser();
       if (!user) throw new Error('No se encontró una sesión guardada para registrar la visita.');
@@ -906,6 +922,7 @@ class ApiService {
       if (activeVisits.some(visit => visit.userId === user.id && !visit.departureAt)) {
         throw new Error('Finaliza la visita activa antes de iniciar otra.');
       }
+      await saveCustomerVisitAddress(customer);
       const now = new Date().toISOString();
       const visit: Visit = {
         ...data,
@@ -923,6 +940,8 @@ class ApiService {
     }
     const response = await this.api.post<{ visit: Visit }>('/visits', data);
     await localDBService.saveVisit(response.data.visit);
+    const cachedCustomer = await localDBService.getCustomerById(data.customerId);
+    if (cachedCustomer) await saveCustomerVisitAddress(cachedCustomer);
     return response.data.visit;
   }
 

@@ -40,6 +40,14 @@ const Customer = db.define('Customer', {
     type: DataTypes.STRING,
     allowNull: true,
   },
+  city: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  province: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
   isFinalConsumer: {
     type: DataTypes.BOOLEAN,
     allowNull: false,

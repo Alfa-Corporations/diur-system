@@ -9,6 +9,14 @@ class VisitService {
     const customer = await Customer.findByPk(data.customerId);
     if (!customer) throw new Error('Cliente no encontrado');
 
+    const customerAddress = {};
+    if (!customer.address?.trim()) customerAddress.address = data.street.trim();
+    if (!customer.city?.trim()) customerAddress.city = data.city.trim();
+    if (!customer.province?.trim()) customerAddress.province = data.province.trim();
+    if (Object.keys(customerAddress).length > 0) {
+      await customer.update(customerAddress);
+    }
+
     return Visit.create({
       userId,
       customerId: customer.id,

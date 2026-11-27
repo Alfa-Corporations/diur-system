@@ -63,6 +63,8 @@ export interface Customer {
   identificationType?: 'none' | 'cedula' | 'ruc' | 'passport';
   identificationNumber?: string;
   address?: string;
+  city?: string;
+  province?: string;
   email?: string;
   phone?: string;
   isFinalConsumer?: boolean;

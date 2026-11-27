@@ -408,7 +408,7 @@ const PendingDeliveriesPage: React.FC = () => {
                         <span>Despachado: <strong>{delivery.item.quantityProcessed}</strong></span>
                         <span>Cargado en camión: <strong>{delivery.item.quantityLoaded}</strong></span>
                         <span>Estado: {getOrderBadge(delivery.order.status)}</span>
-                        <span>Fecha: <strong>{new Date(delivery.order.createdAt).toLocaleDateString()}</strong></span>
+                        <span>Fecha y hora: <strong>{new Date(delivery.order.createdAt).toLocaleString()}</strong></span>
                         <span>Precio unitario: <strong>${Number(delivery.item.unitPrice || 0).toFixed(2)}</strong></span>
                         <span>Total de la orden: <strong>${Number(delivery.order.total || 0).toFixed(2)}</strong></span>
                         {delivery.item.product?.partnumber && <span>Código: <strong>{delivery.item.product.partnumber}</strong></span>}

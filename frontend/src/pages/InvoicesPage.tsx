@@ -53,6 +53,8 @@ const InvoicesPage: React.FC = () => {
   const canViewTotals = isAdmin || hasPermission('ver_totales');
   const canUploadEvidence = isAdmin || hasPermission('actualizar_factura') || hasPermission('gestionar_items_orden') || hasPermission('actualizar_orden');
   const hasInvoiceActions = canPayInvoices || canUploadEvidence;
+  const requestedCustomerId = Number(searchParams.get('customerId'));
+  const customerFilterId = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0 ? requestedCustomerId : undefined;
 
   const [showModal, setShowModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -121,10 +123,10 @@ const InvoicesPage: React.FC = () => {
 
         if (!shouldPreferLocal) {
           const fetchAllInvoices = async (status?: string) => {
-            const firstPage = await apiService.getInvoices({ status, limit: 1000, offset: 0 });
+            const firstPage = await apiService.getInvoices({ status, customerId: customerFilterId, limit: 1000, offset: 0 });
             const allInvoices = [...firstPage.invoices];
             for (let offset = allInvoices.length; offset < firstPage.totalCount; offset += 1000) {
-              const nextPage = await apiService.getInvoices({ status, limit: 1000, offset });
+              const nextPage = await apiService.getInvoices({ status, customerId: customerFilterId, limit: 1000, offset });
               allInvoices.push(...nextPage.invoices);
             }
             return allInvoices;
@@ -138,7 +140,10 @@ const InvoicesPage: React.FC = () => {
         }
 
         const localInvoices = await localDBService.getInvoices();
-        const filteredInvoices = includeDeleted ? localInvoices : localInvoices.filter(invoice => invoice.status !== 'cancelled');
+        const filteredInvoices = localInvoices.filter(invoice =>
+          (includeDeleted || invoice.status !== 'cancelled') &&
+          (customerFilterId === undefined || Number(invoice.customerId) === customerFilterId)
+        );
         dispatch(fetchInvoicesSuccess({ invoices: filteredInvoices, totalCount: filteredInvoices.length }));
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Error al cargar facturas';
@@ -146,14 +151,17 @@ const InvoicesPage: React.FC = () => {
 
         try {
           const localInvoices = await localDBService.getInvoices();
-          const filteredInvoices = includeDeleted ? localInvoices : localInvoices.filter(invoice => invoice.status !== 'cancelled');
+          const filteredInvoices = localInvoices.filter(invoice =>
+            (includeDeleted || invoice.status !== 'cancelled') &&
+            (customerFilterId === undefined || Number(invoice.customerId) === customerFilterId)
+          );
           dispatch(fetchInvoicesSuccess({ invoices: filteredInvoices, totalCount: filteredInvoices.length }));
         } catch {
           dispatch(fetchInvoicesFailure(message));
         }
       }
     },
-    [dispatch, isOnline]
+    [customerFilterId, dispatch, isOnline]
   );
 
   const loadProducts = useCallback(async () => {
@@ -823,9 +831,12 @@ const InvoicesPage: React.FC = () => {
     }, 250);
   };
 
-  const pendingInvoices = invoices.filter(invoice => invoice.status === 'pending');
-  const paidInvoices = invoices.filter(invoice => invoice.status === 'paid');
-  const deletedInvoices = isAdmin ? invoices.filter(invoice => invoice.status === 'cancelled') : [];
+  const scopedInvoices = invoices.filter(invoice =>
+    customerFilterId === undefined || Number(invoice.customerId) === customerFilterId
+  );
+  const pendingInvoices = scopedInvoices.filter(invoice => invoice.status === 'pending');
+  const paidInvoices = scopedInvoices.filter(invoice => invoice.status === 'paid');
+  const deletedInvoices = isAdmin ? scopedInvoices.filter(invoice => invoice.status === 'cancelled') : [];
   const visibleInvoices = [...pendingInvoices, ...paidInvoices, ...deletedInvoices];
   const requestedStatus = searchParams.get('status');
   const filteredInvoices = requestedStatus === 'pending' || requestedStatus === 'paid' || (requestedStatus === 'cancelled' && isAdmin) ? visibleInvoices.filter(invoice => invoice.status === requestedStatus) : visibleInvoices;
@@ -861,8 +872,10 @@ const InvoicesPage: React.FC = () => {
 
   const getDocumentLabel = (invoice: Invoice) => (invoice.documentType === 'sales_note' ? 'Nota de venta' : 'Consumidor final');
   const filterInvoicesByStatus = (status?: Invoice['status']) => {
-    if (status) setSearchParams({ status });
-    else setSearchParams({});
+    const params = new URLSearchParams(searchParams);
+    if (status) params.set('status', status);
+    else params.delete('status');
+    setSearchParams(params);
   };
 
   return (
@@ -1044,7 +1057,7 @@ const InvoicesPage: React.FC = () => {
                 <thead>
                   <tr>
                     <th>Número</th>
-                    <th>Fecha</th>
+                    <th>Fecha y hora</th>
                     <th>Cliente</th>
                     <th>Documento</th>
                     <th>Total</th>
@@ -1067,7 +1080,7 @@ const InvoicesPage: React.FC = () => {
                       )}
                       <tr>
                         <td className='fw-semibold'>{invoice.invoiceNumber || `#${invoice.id}`}</td>
-                        <td>{new Date(invoice.createdAt).toLocaleDateString()}</td>
+                        <td>{new Date(invoice.createdAt).toLocaleString()}</td>
                         <td>
                           <div className='fw-semibold'>{invoice.customerName || 'Consumidor Final'}</div>
                           <small className='text-muted'>{invoice.customerIdentification || '9999999999999'}</small>

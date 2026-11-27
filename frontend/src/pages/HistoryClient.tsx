@@ -167,7 +167,7 @@ const HistoryClient: React.FC = () => {
                         <th>Tipo</th>
                         <th>Estado</th>
                         <th>Total</th>
-                        <th>Fecha</th>
+                        <th>Fecha y hora</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -209,7 +209,7 @@ const HistoryClient: React.FC = () => {
                           <dd>{formatCurrency(order.total)}</dd>
                         </div>
                         <div className='history-client-record-date'>
-                          <dt>Fecha</dt>
+                          <dt>Fecha y hora</dt>
                           <dd>{formatDate(order.createdAt)}</dd>
                         </div>
                       </dl>
@@ -246,7 +246,7 @@ const HistoryClient: React.FC = () => {
                         <th>Factura</th>
                         <th>Estado</th>
                         <th>Total</th>
-                        <th>Fecha</th>
+                        <th>Fecha y hora</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -284,7 +284,7 @@ const HistoryClient: React.FC = () => {
                           <dd>{formatCurrency(invoice.total)}</dd>
                         </div>
                         <div className='history-client-record-date'>
-                          <dt>Fecha</dt>
+                          <dt>Fecha y hora</dt>
                           <dd>{formatDate(invoice.createdAt)}</dd>
                         </div>
                       </dl>

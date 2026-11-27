@@ -226,7 +226,7 @@ const compraOrdersPage: React.FC = () => {
                 <div>
                   <strong>Pedido #{order.id}</strong>
                   <div className='text-muted' style={{ fontSize: '0.85rem' }}>
-                    {new Date(order.createdAt).toLocaleDateString()}
+                    {new Date(order.createdAt).toLocaleString()}
                   </div>
                 </div>
 

@@ -52,6 +52,8 @@ export interface Customer {
   identificationType?: 'none' | 'cedula' | 'ruc' | 'passport';
   identificationNumber?: string | null;
   address?: string | null;
+  city?: string | null;
+  province?: string | null;
   isFinalConsumer?: boolean;
   createdAt?: string;
   updatedAt?: string;

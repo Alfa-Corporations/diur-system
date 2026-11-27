@@ -51,10 +51,12 @@ class AccountsReceivableRepository {
    * Encuentra todas las cuentas pendientes (con saldo > 0)
    * @returns {Promise<Array>} Cuentas con saldo pendiente
    */
-  async findPending() {
+  async findPending(customerId) {
     try {
+      const customerFilter = customerId === undefined ? {} : { customerId };
       const pendingAccounts = await AccountsReceivable.findAll({
         where: {
+          ...customerFilter,
           status: { [Op.in]: ['pending', 'partial', 'overdue'] }
         },
         include: [
@@ -70,7 +72,7 @@ class AccountsReceivableRepository {
       }
 
       const creditInvoices = await Invoice.findAll({
-        where: { paymentMethod: 'credit' },
+        where: { paymentMethod: 'credit', ...customerFilter },
         include: [
           { association: 'customer' },
           { association: 'accountsReceivable', required: false }
@@ -101,7 +103,7 @@ class AccountsReceivableRepository {
       }
 
       return await AccountsReceivable.findAll({
-        where: { pendingAmount: { [Op.gt]: 0 } },
+        where: { ...customerFilter, pendingAmount: { [Op.gt]: 0 } },
         include: [
           { association: 'invoice' },
           { association: 'customer' },
