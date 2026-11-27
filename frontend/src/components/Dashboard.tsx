@@ -123,7 +123,7 @@ const Dashboard: React.FC = () => {
           <div className='d-flex justify-content-between align-center'>
             <span className='eyebrow mb-2'>Sistema DIUR</span>
             <div className='d-flex align-items-center gap-2'>
-              <InstallAppButton />
+              {/* <InstallAppButton /> */}
               <PushNotificationSettings />
               <button className='btn-exit' onClick={handleLogout}>
                 <svg xmlns='http://www.w3.org/2000/svg' height='30px' viewBox='0 -960 960 960' width='30px' fill='#1d4ed8'>

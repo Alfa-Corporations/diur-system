@@ -7,7 +7,7 @@ const BackButton: React.FC<{ to?: string }> = ({ to }) => {
   return (
     <Button
       variant='light'
-      onClick={() => (to ? navigate(to) : navigate(-1))}
+      onClick={() => (to ? navigate(to) : navigate('/dashboard'))}
       className='d-flex align-items-center gap-2 border-0 shadow-sm'
       style={{
         padding: '6px 10px',
