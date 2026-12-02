@@ -5,10 +5,53 @@ import { store } from '../redux/store';
 import { logout } from '../redux/slices/authSlice';
 import localDBService from './localDBService';
 import { compressImage } from '../utils/imageCompression';
-import type { LoginRequest, LoginResponse, RegisterRequest, CreateProductRequest, CreateInvoiceRequest, User, Product, Invoice, Order, OrderItem, Permission, CreateOrderDTO, Customer, Visit, SyncEvent } from '../../../shared/types';
+import { getBusinessDate } from '../utils/orderDelivery';
+import type { LoginRequest, LoginResponse, RegisterRequest, CreateProductRequest, CreateInvoiceRequest, User, Product, Invoice, Order, OrderItem, Permission, CreateOrderDTO, Customer, Visit, Proforma, SyncEvent } from '../../../shared/types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://diursystem.alfauzcat.com/api/v1';
 const BACKEND_BASE_HINT = API_BASE_URL.replace(/\/api\/v1$/, '');
+
+/**
+ * Removes commercial amounts and customer identification from local order data
+ * before it is returned to the dispatch role.
+ *
+ * @param order Cached or remote order.
+ * @returns Order projection with operational delivery fields only.
+ */
+const toDispatchOrderView = (order: Order): Order => ({
+  ...order,
+  total: 0,
+  customer: order.customer ? {
+    id: order.customer.id,
+    name: order.customer.name,
+    phone: order.customer.phone,
+    address: order.customer.address,
+    city: order.customer.city,
+    province: order.customer.province,
+  } : undefined,
+  proforma: undefined,
+  items: order.items?.map(item => ({
+    ...item,
+    unitPrice: 0,
+    product: item.product ? {
+      id: item.product.id,
+      codigo2: undefined,
+      codigo3: undefined,
+      codigo4: undefined,
+      name: item.product.name,
+      partnumber: item.product.partnumber,
+      price: 0,
+      stock: 0,
+      isActive: item.product.isActive,
+      createdAt: item.product.createdAt,
+      updatedAt: item.product.updatedAt,
+      supplier: {
+        id: item.product.supplier?.id || 0,
+        name: item.product.supplier?.name || '',
+      },
+    } : undefined,
+  })),
+});
 
 /**
  * Servicio API
@@ -584,6 +627,9 @@ class ApiService {
 
   // Cuentas por cobrar
   async getAccountsReceivable(params?: { status?: string; customerId?: number }): Promise<{ accounts: any[] }> {
+    if (store.getState().auth.user?.role === 'bodega') {
+      throw new Error('Bodega no tiene acceso a información financiera.');
+    }
     if (this.isOffline()) {
       const cached = await localDBService.getAccounts();
       return {
@@ -598,11 +644,17 @@ class ApiService {
   }
 
   async getAccountsReceivableById(id: number): Promise<any> {
+    if (store.getState().auth.user?.role === 'bodega') {
+      throw new Error('Bodega no tiene acceso a información financiera.');
+    }
     const response = await this.api.get(`/accounts-receivable/${id}`);
     return response.data.account;
   }
 
   async payAccountReceivable(id: number, amount: number, opts?: { paymentMethod?: string; paymentReference?: string }): Promise<{ account: any; payment: any }> {
+    if (store.getState().auth.user?.role === 'bodega') {
+      throw new Error('Bodega no tiene acceso a información financiera.');
+    }
     if (this.isOffline()) {
       const existing = (await localDBService.getAccounts()).find(account => account.id === id);
       if (!existing) throw new Error('La cuenta no está guardada en este dispositivo.');
@@ -635,19 +687,39 @@ class ApiService {
   }
 
   // Métodos de pedidos
-  async getOrders(params?: { status?: string; type?: string; customerId?: number }): Promise<{ orders: Order[]; totalCount: number }> {
+  async getOrders(params?: {
+    status?: string;
+    type?: string;
+    customerId?: number;
+    createdFrom?: string;
+    createdTo?: string;
+    sortOrder?: 'asc' | 'desc';
+  }): Promise<{ orders: Order[]; totalCount: number }> {
     if (this.isOffline()) {
       const cached = await localDBService.getOrders();
-      const orders = cached.filter(order =>
+      let orders = cached.filter(order =>
         (params?.status === undefined || order.status === params.status) &&
         (params?.type === undefined || order.type === params.type) &&
-        (params?.customerId === undefined || order.customerId === params.customerId));
+        (params?.customerId === undefined || order.customerId === params.customerId) &&
+        (params?.createdFrom === undefined || getBusinessDate(new Date(order.createdAt)) >= params.createdFrom) &&
+        (params?.createdTo === undefined || getBusinessDate(new Date(order.createdAt)) <= params.createdTo)
+      ).sort((first, second) => {
+        const difference = new Date(first.createdAt).getTime() - new Date(second.createdAt).getTime();
+        return params?.sortOrder === 'asc' ? difference : -difference;
+      });
+      if (store.getState().auth.user?.role === 'bodega') {
+        orders = orders.map(toDispatchOrderView);
+      }
       return { orders, totalCount: orders.length };
     }
     const response = await this.api.get('/orders', { params });
-    await localDBService.saveOrders(response.data.orders);
+    const isDispatcher = store.getState().auth.user?.role === 'bodega';
+    const orders = isDispatcher
+      ? response.data.orders.map(toDispatchOrderView)
+      : response.data.orders;
+    if (!isDispatcher) await localDBService.saveOrders(orders);
     return {
-      orders: response.data.orders,
+      orders,
       totalCount: response.data.totalCount || response.data.orders.length
     };
   }
@@ -655,11 +727,38 @@ class ApiService {
   async getOrderById(id: number): Promise<Order> {
     if (this.isOffline()) {
       const order = await localDBService.getOrderById(id);
-      if (order) return order;
+      if (order) return store.getState().auth.user?.role === 'bodega' ? toDispatchOrderView(order) : order;
       throw new Error('El pedido no está disponible en los datos guardados en este dispositivo.');
     }
     const response = await this.api.get<{ order: Order }>(`/orders/${id}`);
-    return response.data.order;
+    return store.getState().auth.user?.role === 'bodega' ? toDispatchOrderView(response.data.order) : response.data.order;
+  }
+
+  /**
+   * Solicita al backend vincular una venta a una visita y generar su snapshot
+   * de prefactura; esta operación requiere conexión y no crea una factura.
+   *
+   * @param visitId Visita comercial seleccionada.
+   * @param orderId Orden de venta seleccionada.
+   * @returns Prefactura y orden vinculada; el backend informa si ya existía.
+   */
+  async createVisitOrderProforma(
+    visitId: number,
+    orderId: number,
+  ): Promise<{ proforma: Proforma; order: Order; created: boolean }> {
+    if (this.isOffline()) throw new Error('Conéctate a internet para generar la prefactura.');
+    const response = await this.api.post<{ proforma: Proforma; order: Order; created: boolean }>(
+      `/visits/${visitId}/orders/${orderId}/proforma`,
+    );
+    const cachedOrder = await localDBService.getOrderById(orderId);
+    if (cachedOrder) {
+      await localDBService.saveOrder({
+        ...cachedOrder,
+        visitId,
+        proforma: response.data.proforma,
+      });
+    }
+    return response.data;
   }
 
   async createOrder(orderData: CreateOrderDTO): Promise<Order> {
@@ -879,6 +978,8 @@ class ApiService {
     email?: string;
     phone?: string;
     address?: string;
+    city?: string;
+    province?: string;
   }>): Promise<{ created: number; updated: number; errors: Array<{ file?: string; row: number; message: string }> }> {
     if (this.isOffline()) throw new Error('La importación masiva requiere conexión a internet.');
     const response = await this.api.post('/customers/import', { customers });

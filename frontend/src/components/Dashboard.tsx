@@ -18,7 +18,7 @@ const Dashboard: React.FC = () => {
   const { user, isAuthenticated } = useAppSelector(state => state.auth);
   const { notifications } = useAppSelector(state => state.sync);
   const { hasPermission } = usePermissions();
-  const canViewInvoices = user?.role === 'admin' || hasPermission('leer_factura');
+  const canViewInvoices = user?.role === 'admin' || user?.role === 'bodega' || hasPermission('leer_factura');
   useEffect(() => {
     if (!isAuthenticated) {
       navigate('/login');
@@ -53,7 +53,8 @@ const Dashboard: React.FC = () => {
   const availableMenuItems = menuItems.filter(item =>
     (!item.adminOnly || user?.role === 'admin') &&
     (user?.role === 'admin' || (item.requiresAll || []).every(hasPermission)) &&
-    (user?.role === 'admin' || item.permissions.some(hasPermission))
+    (user?.role === 'admin' || (item.path === '/invoices' && user?.role === 'bodega') || item.permissions.some(hasPermission)) &&
+    !(item.path === '/accounts-receivable' && user?.role === 'bodega')
   );
   const [pendingAccounts, setPendingAccounts] = useState<number | null>(null);
   const [pendingDeliveryUnits, setPendingDeliveryUnits] = useState<number | null>(null);
@@ -76,6 +77,7 @@ const Dashboard: React.FC = () => {
   }, [canViewInvoices]);
 
   useEffect(() => {
+    if (user?.role === 'bodega') return;
     let mounted = true;
     const loadPending = async () => {
       try {
@@ -91,7 +93,7 @@ const Dashboard: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [user?.role]);
 
   useEffect(() => {
     let mounted = true;
@@ -177,7 +179,7 @@ const Dashboard: React.FC = () => {
                   </div>
                 </div>
               </div>
-              {(user.role === 'admin' || hasPermission('leer_factura')) && (
+              {(user.role === 'admin' || (user.role !== 'bodega' && hasPermission('leer_factura'))) && (
                 <div className='col-12 col-md-4'>
                   <button type='button' className='stat-card stat-card-button clickable' onClick={() => navigate('/accounts-receivable')}>
                     <div className='d-flex justify-content-between align-items-start'>

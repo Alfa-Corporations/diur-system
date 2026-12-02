@@ -55,6 +55,18 @@ const Order = db.define('Order', {
     type: DataTypes.TEXT,
     allowNull: true,
   },
+  deliveryDate: {
+    type: DataTypes.DATEONLY,
+    allowNull: true,
+  },
+  visitId: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    references: {
+      model: 'visits',
+      key: 'id',
+    },
+  },
   note: {
     type: DataTypes.TEXT,
     allowNull: true,

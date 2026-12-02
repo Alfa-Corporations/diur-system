@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Button, Form, Modal, ProgressBar, Table } from 'react-bootstrap';
 import { parseStringPromise } from 'xml2js';
 import apiService from '../services/apiService';
+import { parseCustomerSpreadsheet } from '../utils/customerSpreadsheet';
 
-type CustomerField = 'name' | 'identificationNumber' | 'identificationType' | 'email' | 'phone' | 'address';
-type XmlRow = { fields: Record<string, string>; file: string; row: number };
+type CustomerField = 'name' | 'identificationNumber' | 'identificationType' | 'email' | 'phone' | 'address' | 'city' | 'province';
+type ImportField = CustomerField | 'sector';
+type ImportRow = { fields: Record<string, string>; file: string; row: number };
 type ImportError = { file?: string; row: number; message: string };
 type CustomerPayload = {
   row: number;
@@ -15,25 +17,32 @@ type CustomerPayload = {
   email?: string;
   phone?: string;
   address?: string;
+  city?: string;
+  province?: string;
 };
 
-const FIELD_LABELS: Record<CustomerField, string> = {
+const FIELD_LABELS: Record<ImportField, string> = {
   name: 'Nombre del cliente',
   identificationNumber: 'Identificación',
   identificationType: 'Tipo de identificación',
   email: 'Correo',
   phone: 'Teléfono',
   address: 'Dirección',
+  sector: 'Sector (se agrega a la dirección)',
+  city: 'Ciudad',
+  province: 'Provincia',
 };
 
-// Agrega aquí etiquetas de tu ERP para que la detección automática las reconozca.
-const FIELD_ALIASES: Record<CustomerField, string[]> = {
-  name: ['nombre', 'name', 'customername', 'clientename', 'razonsocial', 'nombrecliente'],
-  identificationNumber: ['identificationnumber', 'identificacion', 'cedula', 'ruc', 'taxid', 'documento', 'numeroidentificacion'],
+const FIELD_ALIASES: Record<ImportField, string[]> = {
+  name: ['name', 'nombre', 'customername', 'clientename', 'razonsocial', 'nombrecliente'],
+  identificationNumber: ['ruc', 'identificationnumber', 'identificacion', 'cedula', 'taxid', 'documento', 'numeroidentificacion'],
   identificationType: ['identificationtype', 'tipoidentificacion', 'tipodocumento'],
-  email: ['email', 'correo', 'mail', 'correoelectronico'],
-  phone: ['phone', 'telefono', 'celular', 'mobile', 'movil'],
+  email: ['email', 'correo', 'mail', 'correoelectronico', 'email2'],
+  phone: ['phone', 'telefono', 'celular', 'movil', 'mobile'],
   address: ['address', 'direccion', 'domicilio'],
+  sector: ['sector', 'barrio', 'referencia', 'referencias'],
+  city: ['city', 'ciudad'],
+  province: ['province', 'provincia', 'state'],
 };
 
 const savedMappingKey = 'customer-xml-field-mapping';
@@ -106,10 +115,10 @@ const getRowsFromXml = (xml: unknown): Record<string, string>[] => {
   return bestRows;
 };
 
-const loadSavedMapping = (): Partial<Record<CustomerField, string>> => {
+const loadSavedMapping = (): Partial<Record<ImportField, string>> => {
   try {
     const saved = localStorage.getItem(savedMappingKey);
-    return saved ? JSON.parse(saved) as Partial<Record<CustomerField, string>> : {};
+    return saved ? JSON.parse(saved) as Partial<Record<ImportField, string>> : {};
   } catch (error) {
     console.error('Could not load the saved XML field mapping:', error);
     return {};
@@ -132,8 +141,8 @@ interface CustomerXmlImporterProps {
 }
 
 const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide, onImported }) => {
-  const [rows, setRows] = useState<XmlRow[]>([]);
-  const [mapping, setMapping] = useState<Partial<Record<CustomerField, string>>>(() => loadSavedMapping());
+  const [rows, setRows] = useState<ImportRow[]>([]);
+  const [mapping, setMapping] = useState<Partial<Record<ImportField, string>>>(() => loadSavedMapping());
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -145,7 +154,7 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
     [rows]
   );
 
-  const updateMapping = (field: CustomerField, value: string) => {
+  const updateMapping = (field: ImportField, value: string) => {
     const next = { ...mapping, [field]: value };
     setMapping(next);
     try {
@@ -164,11 +173,21 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
     try {
       if (files.length > 20) throw new Error('Selecciona un máximo de 20 archivos por importación.');
       const totalBytes = Array.from(files).reduce((total, file) => total + file.size, 0);
-      if (totalBytes > 20 * 1024 * 1024) throw new Error('El tamaño combinado de los XML no puede superar 20 MB.');
-      const importedRows: XmlRow[] = [];
+      if (totalBytes > 20 * 1024 * 1024) throw new Error('El tamaño combinado de los archivos no puede superar 20 MB.');
+      const importedRows: ImportRow[] = [];
       for (const file of Array.from(files)) {
         if (file.size > 5 * 1024 * 1024) {
           throw new Error(`${file.name} supera el límite de 5 MB.`);
+        }
+        const extension = file.name.split('.').pop()?.toLowerCase();
+        if (extension === 'xls' || extension === 'xlsx') {
+          const sheetRows = parseCustomerSpreadsheet(await file.arrayBuffer(), file.name);
+          if (!sheetRows.length) throw new Error(`No se encontraron filas de clientes en ${file.name}.`);
+          importedRows.push(...sheetRows);
+          continue;
+        }
+        if (extension !== 'xml') {
+          throw new Error(`${file.name} no es un archivo XLS, XLSX o XML compatible.`);
         }
         const parsed = await parseStringPromise(await file.text(), { explicitArray: false, trim: true });
         const fileRows = getRowsFromXml(parsed);
@@ -185,9 +204,11 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
       const allFields = [...new Set(importedRows.flatMap(row => Object.keys(row.fields)))];
       setMapping(current => {
         const next = { ...current };
-        (Object.keys(FIELD_LABELS) as CustomerField[]).forEach(field => {
+        (Object.keys(FIELD_LABELS) as ImportField[]).forEach(field => {
           if (!next[field] || !allFields.includes(next[field]!)) {
-            next[field] = allFields.find(tag => FIELD_ALIASES[field].includes(normalizeTag(tag))) || '';
+            next[field] = FIELD_ALIASES[field]
+              .map(alias => allFields.find(tag => normalizeTag(tag) === alias))
+              .find(Boolean) || '';
           }
         });
         try {
@@ -199,15 +220,24 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
       });
       setRows(importedRows);
     } catch (fileError) {
-      setError(fileError instanceof Error ? fileError.message : 'No se pudieron leer los archivos XML.');
+      setError(fileError instanceof Error ? fileError.message : 'No se pudieron leer los archivos seleccionados.');
     } finally {
       setLoadingFiles(false);
     }
   };
 
-  const makePayload = (row: XmlRow): CustomerPayload => {
-    const value = (field: CustomerField) => (mapping[field] ? row.fields[mapping[field]!] || '' : '').trim();
+  const makePayload = (row: ImportRow): CustomerPayload => {
+    const value = (field: ImportField) => {
+      const selectedValue = mapping[field] ? row.fields[mapping[field]!] : '';
+      if (selectedValue?.trim()) return selectedValue.trim();
+      const fallbackHeader = Object.keys(row.fields).find(header =>
+        FIELD_ALIASES[field].includes(normalizeTag(header)) && Boolean(row.fields[header].trim())
+      );
+      return fallbackHeader ? row.fields[fallbackHeader].trim() : '';
+    };
     const identificationNumber = value('identificationNumber');
+    const address = value('address');
+    const sector = value('sector');
     return {
       row: row.row,
       source: row.file,
@@ -216,7 +246,12 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
       identificationType: inferIdentificationType(value('identificationType'), identificationNumber),
       email: value('email') || undefined,
       phone: value('phone') || undefined,
-      address: value('address') || undefined,
+      address: [
+        address,
+        sector && !address.toLocaleLowerCase().includes(sector.toLocaleLowerCase()) ? `Sector: ${sector}` : '',
+      ].filter(Boolean).join(', ') || undefined,
+      city: value('city') || undefined,
+      province: value('province') || undefined,
     };
   };
 
@@ -259,18 +294,19 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
   return (
     <Modal show={show} onHide={reset} size='xl' centered scrollable>
       <Modal.Header closeButton>
-        <Modal.Title>Importar clientes desde XML</Modal.Title>
+        <Modal.Title>Importar clientes desde archivo</Modal.Title>
       </Modal.Header>
       <Modal.Body>
         <p className='text-muted'>
-          Selecciona uno o varios XML de hasta 5 MB cada uno. Los clientes con la misma identificación
-          se actualizarán; si no tienen identificación, se comparará el nombre.
+          Selecciona archivos XLS, XLSX o XML de hasta 5 MB cada uno. Se sugieren automáticamente
+          Nombre, RUC, teléfono, dirección, sector, ciudad y correo; revisa el mapeo antes de importar.
+          Los clientes con la misma identificación se actualizarán; si no tienen identificación, se comparará el nombre.
         </p>
         <Form.Group className='mb-3'>
-          <Form.Label>Archivos XML</Form.Label>
+          <Form.Label>Archivos de clientes</Form.Label>
           <Form.Control
             type='file'
-            accept='.xml,application/xml,text/xml'
+            accept='.xls,.xlsx,.xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/xml,text/xml'
             multiple
             disabled={loadingFiles || importing}
             onChange={event => {
@@ -281,7 +317,7 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
           />
         </Form.Group>
 
-        {loadingFiles && <ProgressBar animated now={100} label='Leyendo XML...' className='mb-3' />}
+        {loadingFiles && <ProgressBar animated now={100} label='Leyendo archivos...' className='mb-3' />}
         {error && <Alert variant='danger'>{error}</Alert>}
         {importResult && (
           <Alert variant={importResult.errors.length ? 'warning' : 'success'}>
@@ -293,9 +329,9 @@ const CustomerXmlImporter: React.FC<CustomerXmlImporterProps> = ({ show, onHide,
 
         {rows.length > 0 && (
           <>
-            <h6>Relacionar etiquetas XML con datos del cliente</h6>
+            <h6>Relacionar columnas con datos del cliente</h6>
             <div className='customer-xml-mapping'>
-              {(Object.keys(FIELD_LABELS) as CustomerField[]).map(field => (
+              {(Object.keys(FIELD_LABELS) as ImportField[]).map(field => (
                 <Form.Group key={field}>
                   <Form.Label>{FIELD_LABELS[field]}</Form.Label>
                   <Form.Select

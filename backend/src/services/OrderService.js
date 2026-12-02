@@ -1,7 +1,8 @@
 const OrderRepository = require('../repositories/OrderRepository');
 const ProductRepository = require('../repositories/ProductRepository');
-const { Order, OrderItem, Product } = require('../models');
+const { Order, OrderItem, Product, Visit, Customer, Proforma } = require('../models');
 const db = require('../utils/database');
+const { v4: uuidv4 } = require('uuid');
 
 /**
  * Servicio de Pedidos
@@ -66,6 +67,124 @@ class OrderService {
    */
   async getOrders(filters = {}) {
     return await OrderRepository.findAll(filters);
+  }
+
+  /**
+   * Vincula una venta existente a una visita y crea su snapshot de prefactura.
+   * Bloquea la orden durante la operación y la restricción única por orderId
+   * garantiza que las solicitudes repetidas no creen documentos duplicados.
+   *
+   * @param {number} visitId Visita comercial que originó o gestionó la orden.
+   * @param {number} orderId Orden de venta seleccionada.
+   * @param {number} userId Usuario responsable de la operación.
+   * @param {string} role Rol que determina el alcance de la visita.
+   * @returns {Promise<{proforma: object, order: object, created: boolean}>}
+   */
+  async linkOrderToVisitAndCreateProforma(visitId, orderId, userId, role) {
+    return db.transaction(async transaction => {
+      const visit = await Visit.findByPk(visitId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!visit || (role !== 'admin' && Number(visit.userId) !== Number(userId))) {
+        throw new Error('Visita no encontrada o no autorizada');
+      }
+
+      const order = await Order.findByPk(orderId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!order) throw new Error('Orden no encontrada');
+      if (role !== 'admin' && Number(order.userId) !== Number(userId)) {
+        throw new Error('Orden no encontrada o no autorizada');
+      }
+      if (order.type === 'compra' || order.status === 'cancelado') {
+        throw new Error('Selecciona una orden de venta activa');
+      }
+      if (Number(order.customerId) !== Number(visit.customerId)) {
+        throw new Error('La orden debe pertenecer al mismo cliente de la visita');
+      }
+      if (order.visitId && Number(order.visitId) !== Number(visit.id)) {
+        throw new Error('La orden ya está vinculada a otra visita');
+      }
+
+      const existing = await Proforma.findOne({
+        where: { orderId },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (existing) {
+        if (Number(existing.visitId) !== Number(visit.id)) {
+          throw new Error('La prefactura ya está asociada a otra visita');
+        }
+        return {
+          proforma: existing,
+          order,
+          created: false,
+        };
+      }
+
+      const customer = await Customer.findByPk(order.customerId, { transaction });
+      const orderItems = await OrderItem.findAll({
+        where: { orderId },
+        include: ['product'],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (orderItems.length === 0 || orderItems.some(item =>
+        !Number.isSafeInteger(Number(item.quantityRequested)) ||
+        Number(item.quantityRequested) <= 0 ||
+        !Number.isSafeInteger(Number(item.quantityProcessed)) ||
+        Number(item.quantityProcessed) < 0 ||
+        Number(item.quantityProcessed) > Number(item.quantityRequested) ||
+        !Number.isFinite(Number(item.unitPrice)) ||
+        Number(item.unitPrice) < 0 ||
+        !item.product
+      )) {
+        throw new Error('La orden contiene productos, cantidades o precios inválidos');
+      }
+
+      const itemsSnapshot = orderItems.map(item => ({
+        orderItemId: item.id,
+        productId: item.productId,
+        productName: item.product.name,
+        partnumber: item.product.partnumber,
+        quantity: Math.max(0, Number(item.quantityRequested) - Number(item.quantityProcessed)),
+        unitPrice: Number(item.unitPrice),
+        total: Math.max(0, Number(item.quantityRequested) - Number(item.quantityProcessed)) * Number(item.unitPrice),
+      })).filter(item => item.quantity > 0);
+      if (itemsSnapshot.length === 0) {
+        throw new Error('La orden no tiene cantidades pendientes para generar una prefactura');
+      }
+      const proformaTotal = itemsSnapshot.reduce((sum, item) => sum + item.total, 0);
+      const customerSnapshot = {
+        id: customer?.id ?? null,
+        name: customer?.name || 'Cliente',
+        identificationType: customer?.identificationType || 'none',
+        identificationNumber: customer?.identificationNumber || null,
+        phone: customer?.phone || null,
+        deliveryAddress: order.customerAddress || customer?.address || null,
+        city: customer?.city || null,
+        province: customer?.province || null,
+      };
+
+      await order.update({ visitId: visit.id }, { transaction });
+      const proforma = await Proforma.create({
+        proformaNumber: `PRE-${new Date().getFullYear()}-${uuidv4().slice(0, 8).toUpperCase()}`,
+        orderId: order.id,
+        visitId: visit.id,
+        createdBy: userId,
+        status: 'pending',
+        total: proformaTotal,
+        customerSnapshot,
+        itemsSnapshot,
+      }, { transaction });
+      return {
+        proforma,
+        order,
+        created: true,
+      };
+    });
   }
 
   async loadOrderItem(orderId, orderItemId, quantityLoaded) {

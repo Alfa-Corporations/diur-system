@@ -1,4 +1,5 @@
 const VisitService = require('../services/VisitService');
+const OrderService = require('../services/OrderService');
 
 class VisitController {
   static async create(req, res) {
@@ -90,6 +91,35 @@ class VisitController {
       return res.json({ visit });
     } catch (error) {
       return res.status(400).json({ message: error.message });
+    }
+  }
+
+  /**
+   * Asocia una orden de venta existente a una visita y crea su prefactura.
+   * El servicio valida cliente, propietario, estado, inventario lógico y evita
+   * duplicados dentro de una transacción.
+   *
+   * @param {import('express').Request} req Identificadores y usuario autenticado.
+   * @param {import('express').Response} res Respuesta con orden y prefactura.
+   */
+  static async createOrderProforma(req, res) {
+    const visitId = Number(req.params.visitId);
+    const orderId = Number(req.params.orderId);
+    if (!Number.isSafeInteger(visitId) || visitId <= 0 || !Number.isSafeInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ message: 'Los identificadores de visita y orden deben ser positivos' });
+    }
+
+    try {
+      const result = await OrderService.linkOrderToVisitAndCreateProforma(
+        visitId,
+        orderId,
+        req.user.id,
+        req.user.role
+      );
+      return res.status(result.created ? 201 : 200).json(result);
+    } catch (error) {
+      const status = error.message.includes('no encontrada') || error.message.includes('no encontrado') ? 404 : 400;
+      return res.status(status).json({ message: error.message });
     }
   }
 }

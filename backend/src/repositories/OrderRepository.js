@@ -1,4 +1,5 @@
-const { Order, OrderItem, Customer } = require('../models');
+const { Op } = require('sequelize');
+const { Order, OrderItem, Customer, Proforma } = require('../models');
 
 /**
  * Repositorio para operaciones de Pedido
@@ -30,6 +31,7 @@ class OrderRepository {
     return await Order.findByPk(id, {
       include: [
         { model: OrderItem, as: 'items', include: ['product'] },
+        { model: Proforma, as: 'proforma', required: false },
         { model: Customer, as: 'customer', attributes: { exclude: ['createdAt', 'updatedAt'] } }
       ]
     });
@@ -48,18 +50,28 @@ class OrderRepository {
     if (filters.status) where.status = filters.status;
     if (filters.userId) where.userId = filters.userId;
     if (filters.customerId) where.customerId = filters.customerId;
+    if (filters.createdFrom || filters.createdTo) {
+      where.createdAt = {};
+      if (filters.createdFrom) where.createdAt[Op.gte] = new Date(`${filters.createdFrom}T00:00:00-05:00`);
+      if (filters.createdTo) {
+        const nextDay = new Date(`${filters.createdTo}T00:00:00-05:00`);
+        nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+        where.createdAt[Op.lt] = nextDay;
+      }
+    }
 
     return await Order.findAll({
       where,
       include: [
         { model: OrderItem, as: 'items', include: ['product'] },
+        { model: Proforma, as: 'proforma', required: false },
         {
           model: Customer, as: 'customer', attributes: {
             exclude: ['createdAt', 'updatedAt']
           }
         }
       ],
-      order: [['createdAt', 'DESC']]
+      order: [['createdAt', filters.sortOrder === 'asc' ? 'ASC' : 'DESC']]
     });
   }
 

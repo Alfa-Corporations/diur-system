@@ -88,6 +88,7 @@ export interface Visit {
   country: string;
   user?: Pick<User, 'id' | 'username' | 'email'>;
   customer?: Customer;
+  orders?: Order[];
   createdAt: string;
   updatedAt: string;
 }
@@ -140,11 +141,45 @@ export interface Order {
   supplier?: number;
   customerName?: string;
   customerAddress?: string;
+  deliveryDate?: string | null;
+  visitId?: number | null;
+  proforma?: Proforma | null;
   note?: string | null;
   deliveryUserId?: number;
   user?: User;
   deliveryUser?: User;
   items?: OrderItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Proforma {
+  id: number;
+  proformaNumber: string;
+  orderId: number;
+  visitId: number;
+  createdBy: number;
+  status: 'pending' | 'cancelled';
+  total: number;
+  customerSnapshot: {
+    id: number | null;
+    name: string;
+    identificationType: Customer['identificationType'];
+    identificationNumber: string | null;
+    phone: string | null;
+    deliveryAddress: string | null;
+    city: string | null;
+    province: string | null;
+  };
+  itemsSnapshot: Array<{
+    orderItemId: number;
+    productId: number;
+    productName: string;
+    partnumber: string | null;
+    quantity: number;
+    unitPrice: number;
+    total: number;
+  }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -175,6 +210,7 @@ export type CreateOrderDTO = {
   customerId?: number;
   supplier?: number;
   customerAddress?: string;
+  deliveryDate?: string | null;
   note?: string;
 };
 

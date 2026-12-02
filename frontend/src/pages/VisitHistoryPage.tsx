@@ -4,7 +4,8 @@ import { useAppSelector } from '../hooks/redux';
 import { usePermissions } from '../hooks/permissions';
 import apiService from '../services/apiService';
 import type { Customer } from '../interfaces/types';
-import type { User, Visit } from '../../../shared/types';
+import type { Order, User, Visit } from '../../../shared/types';
+import { buildOrderWhatsAppMessage } from '../utils/orderMessaging';
 
 const formatDuration = (seconds?: number | null) => {
   if (seconds === null || seconds === undefined) return 'En curso';
@@ -22,15 +23,21 @@ const VisitHistoryPage: React.FC = () => {
   const isAdmin = user?.role === 'admin';
   const canReadVisits = isAdmin || hasPermission('leer_visitas');
   const canReadCustomers = isAdmin || hasPermission('leer_clientes');
+  const canReadOrders = isAdmin || hasPermission('leer_orden');
+  const canCreateOrders = isAdmin || hasPermission('crear_orden');
   const [visits, setVisits] = useState<Visit[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [sellers, setSellers] = useState<User[]>([]);
+  const [selectedOrderByVisit, setSelectedOrderByVisit] = useState<Record<number, string>>({});
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [sellerId, setSellerId] = useState('');
   const [loading, setLoading] = useState(false);
+  const [linkingOrderId, setLinkingOrderId] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const loadVisits = useCallback(async () => {
     if (!canReadVisits) return;
@@ -68,6 +75,66 @@ const VisitHistoryPage: React.FC = () => {
       .then(result => setSellers(result.filter(item => item.role === 'vendedor')))
       .catch(loadError => setError(loadError instanceof Error ? loadError.message : 'No se pudieron cargar los vendedores.'));
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!canReadOrders) return;
+    apiService.getOrders()
+      .then(result => setOrders(result.orders))
+      .catch(loadError => setError(loadError instanceof Error ? loadError.message : 'No se pudieron cargar las órdenes para las visitas.'));
+  }, [canReadOrders]);
+
+  /**
+   * Opens WhatsApp with a prepared order message after warning about a missing
+   * delivery address. The seller must confirm and send the message in WhatsApp.
+   *
+   * @param order Selected order belonging to the visit customer.
+   */
+  const openWhatsAppOrder = (order: Order) => {
+    const { phone, whatsappPhone, address, message } = buildOrderWhatsAppMessage(order);
+    if (!phone || whatsappPhone.length < 7) {
+      setError('El cliente no tiene un número de teléfono válido registrado.');
+      setNotice('');
+      return;
+    }
+    if (!address && !window.confirm('La orden no tiene dirección de entrega registrada. ¿Deseas abrir WhatsApp sin dirección?')) {
+      return;
+    }
+    const link = `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(message)}`;
+    window.open(link, '_blank', 'noopener,noreferrer');
+  };
+
+  /**
+   * Requests the atomic order/visit association and non-tax proforma creation.
+   * The backend uses a unique order constraint to return the same proforma on retries.
+   *
+   * @param visit Visit selected from the history.
+   */
+  const createVisitProforma = async (visit: Visit) => {
+    const orderId = Number(selectedOrderByVisit[visit.id]);
+    const order = orders.find(item => item.id === orderId);
+    if (!order) {
+      setError('Selecciona una orden de venta válida para el cliente de esta visita.');
+      setNotice('');
+      return;
+    }
+
+    setLinkingOrderId(order.id);
+    setError('');
+    setNotice('');
+    try {
+      const result = await apiService.createVisitOrderProforma(visit.id, order.id);
+      setOrders(current => current.map(item => item.id === order.id
+        ? { ...item, visitId: visit.id, proforma: result.proforma }
+        : item));
+      setNotice(result.created
+        ? `Se generó la prefactura ${result.proforma.proformaNumber} para la orden #${order.id}.`
+        : `La prefactura ${result.proforma.proformaNumber} ya existía; no se creó un duplicado.`);
+    } catch (linkError) {
+      setError(linkError instanceof Error ? linkError.message : 'No se pudo vincular la orden ni generar la prefactura.');
+    } finally {
+      setLinkingOrderId(null);
+    }
+  };
 
   const stats = useMemo(() => ({
     total: visits.length,
@@ -108,6 +175,7 @@ const VisitHistoryPage: React.FC = () => {
       </header>
 
       {error && <Alert variant='danger' dismissible onClose={() => setError('')}>{error}</Alert>}
+      {notice && <Alert variant='success' dismissible onClose={() => setNotice('')}>{notice}</Alert>}
       {!canReadVisits && <Alert variant='warning'>Tu cuenta no tiene el permiso para consultar el historial de visitas.</Alert>}
 
       {canReadVisits && <>
@@ -193,6 +261,53 @@ const VisitHistoryPage: React.FC = () => {
                     <div className='text-muted small'>Dirección registrada</div>
                     <strong>{visit.street}, {visit.city}, {visit.province}, {visit.country}</strong>
                   </div>
+                  {canReadOrders && (
+                    <div className='mt-3 pt-3 border-top visit-order-actions'>
+                      <Form.Group>
+                        <Form.Label>Pedido del cliente</Form.Label>
+                        <Form.Select
+                          value={selectedOrderByVisit[visit.id] || ''}
+                          onChange={event => setSelectedOrderByVisit(current => ({ ...current, [visit.id]: event.target.value }))}
+                        >
+                          <option value=''>Selecciona una orden</option>
+                          {orders.filter(order =>
+                            Number(order.customerId) === Number(visit.customerId) &&
+                            (isAdmin || Number(order.userId) === Number(user?.id)) &&
+                            order.type !== 'compra' &&
+                            order.status !== 'cancelado'
+                          ).map(order => (
+                            <option key={order.id} value={order.id} disabled={Boolean(order.visitId && order.visitId !== visit.id)}>
+                              Orden #{order.id} · {new Date(order.createdAt).toLocaleDateString()} · {order.proforma?.proformaNumber || (order.visitId ? 'Vinculada a otra visita' : 'Sin prefactura')}
+                            </option>
+                          ))}
+                        </Form.Select>
+                      </Form.Group>
+                      {(() => {
+                        const selected = orders.find(order => order.id === Number(selectedOrderByVisit[visit.id]));
+                        if (!selected) return null;
+                        return (
+                          <div className='d-flex flex-wrap gap-2 mt-2'>
+                            <Button variant='outline-success' onClick={() => openWhatsAppOrder(selected)}>
+                              Preparar pedido en WhatsApp
+                            </Button>
+                            {canCreateOrders && (
+                              <Button
+                                variant='primary'
+                                onClick={() => void createVisitProforma(visit)}
+                                disabled={linkingOrderId === selected.id || Boolean(selected.visitId && selected.visitId !== visit.id)}
+                              >
+                                {linkingOrderId === selected.id
+                                  ? <><Spinner size='sm' className='me-2' />Generando...</>
+                                  : selected.proforma?.proformaNumber
+                                    ? `Prefactura ${selected.proforma.proformaNumber}`
+                                    : 'Vincular y generar prefactura'}
+                              </Button>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
                 </Card.Body>
               </Card>
             ))}

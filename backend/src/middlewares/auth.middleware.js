@@ -82,6 +82,47 @@ const authorize = (...requiredPermissions) => {
   };
 };
 
+/**
+ * Permite que bodega consulte únicamente los endpoints de lectura de facturas.
+ * Las acciones de escritura mantienen su autorización normal y no se amplían.
+ *
+ * @param {import('express').Request} req Request autenticado.
+ * @param {import('express').Response} res Response HTTP.
+ * @param {import('express').NextFunction} next Siguiente middleware.
+ */
+const authorizeInvoiceRead = (req, res, next) => {
+  if (req.user?.role === 'bodega') return next();
+  return authorize('leer_factura')(req, res, next);
+};
+
+/**
+ * Keeps receivables and other financial invoice reads unavailable to dispatch.
+ *
+ * @param {import('express').Request} req Request autenticado.
+ * @param {import('express').Response} res Response HTTP.
+ * @param {import('express').NextFunction} next Siguiente middleware.
+ */
+const authorizeInvoiceFinanceRead = (...permissions) => (req, res, next) => {
+  if (req.user?.role === 'bodega') {
+    return res.status(403).json({ message: 'Bodega no tiene acceso a información financiera.' });
+  }
+  return authorize(...permissions)(req, res, next);
+};
+
+/**
+ * Impide operaciones financieras de factura para el rol operativo de bodega,
+ * incluso si una asignación individual antigua contiene permisos de escritura.
+ *
+ * @param {string} permission Permiso requerido por la acción financiera.
+ * @returns {import('express').RequestHandler} Middleware de autorización.
+ */
+const authorizeInvoiceMutation = permission => (req, res, next) => {
+  if (req.user?.role === 'bodega') {
+    return res.status(403).json({ message: 'Bodega solo puede consultar facturas para el despacho.' });
+  }
+  return authorize(permission)(req, res, next);
+};
+
 const requirePasswordChange = (req, res, next) => {
   if (req.user?.mustChangePassword) {
     return res.status(403).json({
@@ -95,6 +136,9 @@ const requirePasswordChange = (req, res, next) => {
 module.exports = {
   authenticate,
   authorize,
+  authorizeInvoiceRead,
+  authorizeInvoiceFinanceRead,
+  authorizeInvoiceMutation,
   requirePasswordChange,
   limitLoginAttempts,
 };

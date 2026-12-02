@@ -4,6 +4,41 @@ const fs = require('fs/promises');
 const path = require('path');
 const imageStorage = require('../utils/imageStorage');
 
+/**
+ * Reduce la respuesta de factura a datos operativos para preparar entregas.
+ * Excluye importes, precios, cobros e identificación financiera del cliente.
+ *
+ * @param {object} invoice Factura consultada.
+ * @returns {object} Proyección de solo lectura para despacho.
+ */
+const toDispatchInvoice = invoice => {
+  const data = invoice.toJSON();
+  return {
+    id: data.id,
+    invoiceNumber: data.invoiceNumber,
+    invoiceNumberExternal: data.invoiceNumberExternal,
+    customerId: data.customerId,
+    customerName: data.customerName,
+    customerPhone: data.customerPhone,
+    status: data.status,
+    deliveryStatus: data.deliveryStatus,
+    hasDeliveryEvidence: data.hasDeliveryEvidence,
+    items: (data.items || []).map(item => ({
+      id: item.id,
+      invoiceId: item.invoiceId,
+      productId: item.productId,
+      quantity: item.quantity,
+      product: item.product ? {
+        id: item.product.id,
+        name: item.product.name,
+        partnumber: item.product.partnumber,
+      } : undefined,
+    })),
+    createdAt: data.createdAt,
+    updatedAt: data.updatedAt,
+  };
+};
+
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
   '&': '&amp;',
   '<': '&lt;',
@@ -221,7 +256,7 @@ class InvoiceController {
         return res.status(403).json({ message: 'Solo el administrador puede ver facturas eliminadas.' });
       }
 
-      res.json({ invoice });
+      res.json({ invoice: req.user.role === 'bodega' ? toDispatchInvoice(invoice) : invoice });
     } catch (error) {
       res.status(404).json({ message: error.message });
     }
@@ -246,7 +281,7 @@ class InvoiceController {
       }
 
       // Si no es admin, filtrar solo por sus propias facturas
-      if (req.user.role !== 'admin') {
+      if (req.user.role !== 'admin' && req.user.role !== 'bodega') {
         filters.userId = req.user.id;
       } else if (userId) {
         // Si es admin y se solicita específicamente un userId, usarlo
@@ -269,7 +304,10 @@ class InvoiceController {
         InvoiceService.getInvoices(filters, parseInt(limit, 10), parseInt(offset, 10)),
         InvoiceService.countInvoices(filters),
       ]);
-      res.json({ invoices, totalCount });
+      const responseInvoices = req.user.role === 'bodega'
+        ? invoices.map(toDispatchInvoice)
+        : invoices;
+      res.json({ invoices: responseInvoices, totalCount });
     } catch (error) {
       res.status(500).json({ message: 'Internal server error' });
     }

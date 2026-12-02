@@ -7,7 +7,7 @@ const OrderController = require('../controllers/OrderController');
 const PermissionController = require('../controllers/PermissionController');
 const SupplierController = require('../controllers/SupplierController');
 const SyncService = require('../services/SyncService');
-const { authenticate, authorize, requirePasswordChange, limitLoginAttempts } = require('../middlewares/auth.middleware');
+const { authenticate, authorize, authorizeInvoiceRead, authorizeInvoiceFinanceRead, authorizeInvoiceMutation, requirePasswordChange, limitLoginAttempts } = require('../middlewares/auth.middleware');
 const { validateProductData, validateInvoiceData } = require('../middlewares/validation.middleware');
 const CustomerController = require('../controllers/CustomerController');
 const VisitController = require('../controllers/VisitController');
@@ -48,6 +48,7 @@ router.post('/customers/import', authorize('crear_clientes'), authorize('actuali
 router.post('/visits', authorize('gestionar_visitas'), VisitController.create);
 router.get('/visits', authorize('leer_visitas'), VisitController.list);
 router.patch('/visits/:id/end', authorize('gestionar_visitas'), VisitController.finish);
+router.post('/visits/:visitId/orders/:orderId/proforma', authorize('crear_orden'), VisitController.createOrderProforma);
 
 // 🟣 CRUD SUPPLIERS
 router.get('/suppliers', SupplierController.getSuppliers);
@@ -68,22 +69,22 @@ router.patch('/products/:id/stock', authorize('actualizar_producto', 'gestionar_
 router.delete('/products/:id', authorize('eliminar_producto', 'gestionar_productos'), ProductController.deleteProduct);
 
 // Rutas de facturas
-router.post('/invoices', authorize('crear_factura'), InvoiceController.createInvoice);
-router.get('/invoices', authorize('leer_factura'), InvoiceController.getInvoices);
-router.get('/invoices/:id', authorize('leer_factura'), InvoiceController.getInvoice);
+router.post('/invoices', authorizeInvoiceMutation('crear_factura'), InvoiceController.createInvoice);
+router.get('/invoices', authorizeInvoiceRead, InvoiceController.getInvoices);
+router.get('/invoices/:id', authorizeInvoiceRead, InvoiceController.getInvoice);
 router.post('/invoices/:id/delivery-evidence', authorize('actualizar_factura', 'gestionar_items_orden', 'actualizar_orden'), imageUpload, InvoiceController.uploadDeliveryEvidence);
 router.get('/invoices/:id/delivery-evidence', authorize('actualizar_factura', 'gestionar_items_orden', 'actualizar_orden'), InvoiceController.getDeliveryEvidence);
-router.patch('/invoices/:id/status', authorize('actualizar_factura'), InvoiceController.updateInvoiceStatus);
-router.delete('/invoices/:id', authorize('cancelar_factura'), InvoiceController.cancelInvoice);
-router.post('/invoices/:id/send-email', authorize('leer_factura'), InvoiceController.sendInvoiceEmail);
-router.post('/invoices/:id/cancel', authorize('cancelar_factura'), InvoiceController.cancelInvoice);
-router.post('/invoices/:id/create-ar', authorize('actualizar_factura'), InvoiceController.createAccountsReceivable);
+router.patch('/invoices/:id/status', authorizeInvoiceMutation('actualizar_factura'), InvoiceController.updateInvoiceStatus);
+router.delete('/invoices/:id', authorizeInvoiceMutation('cancelar_factura'), InvoiceController.cancelInvoice);
+router.post('/invoices/:id/send-email', authorizeInvoiceMutation('actualizar_factura'), InvoiceController.sendInvoiceEmail);
+router.post('/invoices/:id/cancel', authorizeInvoiceMutation('cancelar_factura'), InvoiceController.cancelInvoice);
+router.post('/invoices/:id/create-ar', authorizeInvoiceMutation('actualizar_factura'), InvoiceController.createAccountsReceivable);
 
 // Rutas de cuentas por cobrar
 const AccountsReceivableController = require('../controllers/AccountsReceivableController');
-router.get('/accounts-receivable', authorize('leer_factura', 'actualizar_factura'), AccountsReceivableController.listPending);
-router.get('/accounts-receivable/:id', authorize('leer_factura'), AccountsReceivableController.get);
-router.post('/accounts-receivable/:id/pay', authorize('actualizar_factura'), AccountsReceivableController.pay);
+router.get('/accounts-receivable', authorizeInvoiceFinanceRead('leer_factura', 'actualizar_factura'), AccountsReceivableController.listPending);
+router.get('/accounts-receivable/:id', authorizeInvoiceFinanceRead('leer_factura'), AccountsReceivableController.get);
+router.post('/accounts-receivable/:id/pay', authorizeInvoiceMutation('actualizar_factura'), AccountsReceivableController.pay);
 
 // Rutas de pedidos
 router.post('/orders', authorize('crear_orden'), OrderController.createOrder);

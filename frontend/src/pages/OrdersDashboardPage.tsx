@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../hooks/redux';
-import { Button, Table, Badge, Alert, Row, Col } from 'react-bootstrap';
+import { Button, Table, Badge, Alert, Row, Col, Form } from 'react-bootstrap';
 import type { RootState } from '../redux/store';
 import { fetchOrdersStart, fetchOrdersSuccess, fetchOrdersFailure } from '../redux/slices/orderSlice';
 import type { Order, OrderItem, RealtimeNotification } from '../../../shared/types';
 import apiService from '../services/apiService';
-import localDBService from '../services/localDBService';
 import socketService from '../services/socketService';
 
 /**
@@ -17,36 +16,43 @@ const OrdersDashboardPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const dispatch = useAppDispatch();
   const { orders, loading, error } = useAppSelector((state: RootState) => state.orders);
+  const { user } = useAppSelector(state => state.auth);
+  const canViewOrderTotals = user?.role !== 'bodega';
 
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [filterType, setFilterType] = useState<'all' | 'compra' | 'venta'>('all');
+  const [createdFrom, setCreatedFrom] = useState('');
+  const [createdTo, setCreatedTo] = useState('');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const requestedCustomerId = Number(searchParams.get('customerId'));
   const customerFilterId = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0 ? requestedCustomerId : undefined;
 
   const loadOrders = useCallback(async () => {
     dispatch(fetchOrdersStart());
     try {
-      let ordersData;
-      if (isOnline) {
-        const response = await apiService.getOrders({ customerId: customerFilterId });
-        ordersData = response.orders;
-        localDBService.saveOrders(ordersData);
-      } else {
-        ordersData = (await localDBService.getOrders()).filter(order =>
-          customerFilterId === undefined || order.customerId === customerFilterId
-        );
-      }
+      const { orders: ordersData } = await apiService.getOrders({
+        customerId: customerFilterId,
+        createdFrom: createdFrom || undefined,
+        createdTo: createdTo || undefined,
+        sortOrder,
+      });
       dispatch(fetchOrdersSuccess({ orders: ordersData, totalCount: ordersData.length }));
     } catch {
       dispatch(fetchOrdersFailure('Error al cargar pedidos'));
     }
-  }, [customerFilterId, dispatch, isOnline]);
+  }, [createdFrom, createdTo, customerFilterId, dispatch, sortOrder]);
 
   useEffect(() => {
     void loadOrders();
 
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
+    const handleOnline = () => {
+      setIsOnline(true);
+      void loadOrders();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      void loadOrders();
+    };
     const handleNotification = (notification: RealtimeNotification) => {
       const data = notification.data as { resource?: string } | null;
       if (data?.resource === 'orders') void loadOrders();
@@ -189,6 +195,23 @@ const OrdersDashboardPage: React.FC = () => {
         </Button>
         {requestedStatus && <Button variant='outline-secondary' onClick={() => filterByStatus()}>Quitar filtro de estado</Button>}
       </div>
+      <Form className='orders-dashboard-date-filters mb-3'>
+        <Form.Group>
+          <Form.Label>Desde la fecha de orden</Form.Label>
+          <Form.Control type='date' value={createdFrom} max={createdTo || undefined} onChange={event => setCreatedFrom(event.target.value)} />
+        </Form.Group>
+        <Form.Group>
+          <Form.Label>Hasta la fecha de orden</Form.Label>
+          <Form.Control type='date' value={createdTo} min={createdFrom || undefined} onChange={event => setCreatedTo(event.target.value)} />
+        </Form.Group>
+        <Form.Group>
+          <Form.Label>Orden de fecha</Form.Label>
+          <Form.Select value={sortOrder} onChange={event => setSortOrder(event.target.value as 'asc' | 'desc')}>
+            <option value='desc'>Más reciente a más antigua</option>
+            <option value='asc'>Más antigua a más reciente</option>
+          </Form.Select>
+        </Form.Group>
+      </Form>
 
       {error && <Alert variant='danger'>{error}</Alert>}
 
@@ -202,14 +225,15 @@ const OrdersDashboardPage: React.FC = () => {
               <th>Tipo</th>
               <th>Estado General</th>
               <th>Cliente/Proveedor</th>
-              <th>Total</th>
+              {canViewOrderTotals && <th>Total</th>}
               <th>Estados de Productos</th>
               <th>Fecha y hora</th>
+              <th>Entrega comprometida</th>
             </tr>
           </thead>
           <tbody>
             {filteredOrders.length === 0 && (
-              <tr><td colSpan={7} className='text-center text-muted py-4'>No hay pedidos para este filtro.</td></tr>
+              <tr>              <td colSpan={canViewOrderTotals ? 8 : 7} className='text-center text-muted py-4'>No hay pedidos para este filtro.</td></tr>
             )}
             {filteredOrders.map(order => (
               <tr key={order.id}>
@@ -217,7 +241,7 @@ const OrdersDashboardPage: React.FC = () => {
                 <td>{getTypeBadge(order.type)}</td>
                 <td>{getStatusBadge(order.status)}</td>
                 <td>{order.customerName || 'N/A'}</td>
-                <td>${order.total}</td>
+                {canViewOrderTotals && <td>${order.total}</td>}
                 <td>
                   <div className='d-flex flex-wrap gap-1'>
                     {order.items?.map(item => (
@@ -228,6 +252,7 @@ const OrdersDashboardPage: React.FC = () => {
                   </div>
                 </td>
                 <td>{new Date(order.createdAt).toLocaleString()}</td>
+                <td>{order.deliveryDate ? new Date(`${order.deliveryDate}T00:00:00`).toLocaleDateString() : 'Sin fecha'}</td>
               </tr>
             ))}
           </tbody>

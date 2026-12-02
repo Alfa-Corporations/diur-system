@@ -30,6 +30,7 @@ db.sync({ force: false, alter: process.env.NODE_ENV !== 'production' })
     .then(async () => {
         console.log('Database synchronized');
         if (process.env.NODE_ENV === 'production') {
+            await require('./migrations/20261202_commercial_workflows')(db);
             await db.query('ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "mustChangePassword" BOOLEAN NOT NULL DEFAULT FALSE');
             await db.query('ALTER TABLE "customers" ADD COLUMN IF NOT EXISTS "city" VARCHAR(255)');
             await db.query('ALTER TABLE "customers" ADD COLUMN IF NOT EXISTS "province" VARCHAR(255)');

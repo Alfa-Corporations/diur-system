@@ -216,11 +216,11 @@ const AppContent: React.FC = () => {
             <Route path='/visits' element={permissionRoute(['leer_visitas'], <VisitHistoryPage />)} />
             <Route path='/products' element={permissionRoute(['leer_producto', 'gestionar_productos'], <ProductsPage />)} />
             <Route path='/products/importer' element={permissionRoute(['crear_producto', 'gestionar_productos'], <FileImporter />)} />
-            <Route path='/invoices' element={permissionRoute(['leer_factura'], <InvoicesPage />)} />
-            <Route path='/accounts-receivable' element={permissionRoute(['leer_factura', 'actualizar_factura'], <AccountsReceivablePage />)} />
+            <Route path='/invoices' element={isAuthenticated && (user?.role === 'bodega' || canAccess(['leer_factura'])) ? <InvoicesPage /> : <Navigate to={isAuthenticated ? '/dashboard' : '/login'} replace />} />
+            <Route path='/accounts-receivable' element={isAuthenticated && user?.role !== 'bodega' && canAccess(['leer_factura', 'actualizar_factura']) ? <AccountsReceivablePage /> : <Navigate to={isAuthenticated ? '/dashboard' : '/login'} replace />} />
             <Route path='/users' element={permissionRoute(['leer_usuario', 'gestionar_usuarios', 'crud_users'], <UserManagementPage />)} />
             <Route path='/customer' element={permissionRoute(['leer_clientes'], <CustomerManager />)} />
-            <Route path='/customer/history/:customerId' element={permissionRouteAll(['leer_clientes', 'leer_factura', 'leer_orden'], <HistoryClient />)} />
+            <Route path='/customer/history/:customerId' element={user?.role === 'bodega' ? <Navigate to='/dashboard' replace /> : permissionRouteAll(['leer_clientes', 'leer_factura', 'leer_orden'], <HistoryClient />)} />
             <Route path='/orders/dashboard' element={permissionRoute(['leer_orden'], <OrdersDashboardPage />)} />
             <Route path='/orders/dispatch' element={permissionRoute(['leer_orden'], <PendingDeliveriesPage />)} />
             <Route path='/orders/pending-products' element={permissionRouteWithRequirements(['leer_orden', 'leer_clientes', 'crear_factura'], ['gestionar_items_orden', 'actualizar_orden'], <PendingProductsPage />)} />

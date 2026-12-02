@@ -43,14 +43,7 @@ const compraOrdersPage: React.FC = () => {
   const loadOrders = useCallback(async () => {
     dispatch(fetchOrdersStart());
     try {
-      let ordersData;
-      if (navigator.onLine) {
-        const response = await apiService.getOrders({ type: 'compra' });
-        ordersData = response.orders;
-        await localDBService.saveOrders(ordersData);
-      } else {
-        ordersData = (await localDBService.getOrders()).filter(o => o.type === 'compra');
-      }
+      const { orders: ordersData } = await apiService.getOrders({ type: 'compra' });
       dispatch(fetchOrdersSuccess({ orders: ordersData, totalCount: ordersData.length }));
     } catch {
       dispatch(fetchOrdersFailure('Error al cargar pedidos'));

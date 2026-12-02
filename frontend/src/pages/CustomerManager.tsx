@@ -60,6 +60,8 @@ const CustomerManager: React.FC = () => {
       email: formData.email || undefined,
       phone: formData.phone || undefined,
       address: formData.address || undefined,
+      city: formData.city || undefined,
+      province: formData.province || undefined,
       isFinalConsumer: formData.isFinalConsumer || false
     };
 
@@ -86,6 +88,8 @@ const CustomerManager: React.FC = () => {
       identificationType: customer.identificationType || 'cedula',
       identificationNumber: customer.identificationNumber ?? undefined,
       address: customer.address || '',
+      city: customer.city || '',
+      province: customer.province || '',
       email: customer.email || '',
       phone: customer.phone || '',
       isFinalConsumer: customer.isFinalConsumer || false
@@ -118,6 +122,8 @@ const CustomerManager: React.FC = () => {
       identificationType: 'cedula',
       identificationNumber: undefined,
       address: '',
+      city: '',
+      province: '',
       email: '',
       phone: '',
       isFinalConsumer: false
@@ -129,7 +135,7 @@ const CustomerManager: React.FC = () => {
       <div className='customer-manager-header d-flex justify-content-between align-items-center mb-3'>
         <h4>Clientes</h4>
         <div className='d-flex gap-2'>
-          {canImportCustomers && <Button variant='outline-primary' onClick={() => setShowImportModal(true)}>Importar XML</Button>}
+          {canImportCustomers && <Button variant='outline-primary' onClick={() => setShowImportModal(true)}>Importar XLS/XLSX</Button>}
           {canCreateCustomer && <Button onClick={() => setShowModal(true)}>Nuevo Cliente</Button>}
         </div>
       </div>
@@ -154,7 +160,7 @@ const CustomerManager: React.FC = () => {
                 </p>
 
                 <p className='card-text mb-3'>
-                  <strong>Dirección:</strong> {c.address || '—'}
+                  <strong>Dirección:</strong> {[c.address, c.city, c.province].filter(Boolean).join(', ') || '—'}
                 </p>
 
                 <div className='mt-auto d-flex justify-content-between'>
@@ -251,6 +257,16 @@ const CustomerManager: React.FC = () => {
           <Form.Group className='mb-2'>
             <Form.Label>Dirección</Form.Label>
             <Form.Control value={formData.address || ''} onChange={e => setFormData({ ...formData, address: e.target.value })} />
+          </Form.Group>
+
+          <Form.Group className='mb-2'>
+            <Form.Label>Ciudad</Form.Label>
+            <Form.Control value={formData.city || ''} onChange={e => setFormData({ ...formData, city: e.target.value })} />
+          </Form.Group>
+
+          <Form.Group className='mb-2'>
+            <Form.Label>Provincia</Form.Label>
+            <Form.Control value={formData.province || ''} onChange={e => setFormData({ ...formData, province: e.target.value })} />
           </Form.Group>
 
           <Form.Group className='mb-2'>

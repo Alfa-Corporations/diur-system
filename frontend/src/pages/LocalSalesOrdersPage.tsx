@@ -4,19 +4,35 @@ import { useAppDispatch, useAppSelector } from '../hooks/redux';
 import type { RootState } from '../redux/store';
 import { fetchOrdersStart, fetchOrdersSuccess, fetchOrdersFailure } from '../redux/slices/orderSlice';
 import apiService from '../services/apiService';
-import localDBService from '../services/localDBService';
-import type { Order, OrderItem } from '../../../shared/types';
+import type { OrderItem } from '../../../shared/types';
 
 const LocalSalesOrdersPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const { orders, loading, error } = useAppSelector((state: RootState) => state.orders);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
-  useEffect(() => {
-    loadOrders();
+  const loadOrders = React.useCallback(async () => {
+    dispatch(fetchOrdersStart());
 
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
+    try {
+      const { orders: ordersData } = await apiService.getOrders({ type: 'venta' });
+      dispatch(fetchOrdersSuccess({ orders: ordersData, totalCount: ordersData.length }));
+    } catch {
+      dispatch(fetchOrdersFailure('Error al cargar los pedidos de venta local'));
+    }
+  }, [dispatch]);
+
+  useEffect(() => {
+    void loadOrders();
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      void loadOrders();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      void loadOrders();
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -25,28 +41,7 @@ const LocalSalesOrdersPage: React.FC = () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
-
-  const loadOrders = async () => {
-    dispatch(fetchOrdersStart());
-
-    try {
-      let ordersData: Order[];
-
-      if (isOnline) {
-        const response = await apiService.getOrders({ type: 'venta' });
-        ordersData = response.orders;
-        await localDBService.saveOrders(ordersData);
-      } else {
-        const storedOrders = await localDBService.getOrders();
-        ordersData = storedOrders.filter(order => order.type === 'venta');
-      }
-
-      dispatch(fetchOrdersSuccess({ orders: ordersData, totalCount: ordersData.length }));
-    } catch (err) {
-      dispatch(fetchOrdersFailure('Error al cargar los pedidos de venta local'));
-    }
-  };
+  }, [loadOrders]);
 
   const getProductCode = (item: OrderItem) => {
     return item.product?.partnumber || item.product?.barcode || item.product?.codigo2 || item.product?.codigo3 || item.product?.codigo4 || String(item.productId);

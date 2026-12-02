@@ -26,7 +26,7 @@ const WholesaleSalesPage: React.FC = () => {
   const { hasPermission } = usePermissions();
   const canCreateOrder = user?.role === 'admin' || hasPermission('crear_orden');
   const canCancelOrder = user?.role === 'admin' || hasPermission('cancelar_orden');
-  const canCreateInvoice = user?.role === 'admin' || hasPermission('crear_factura');
+  const canCreateInvoice = user?.role !== 'bodega' && (user?.role === 'admin' || hasPermission('crear_factura'));
   const requestedCustomerId = Number(new URLSearchParams(window.location.search).get('customerId'));
   const isCustomerPreselected = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0;
 
@@ -34,6 +34,7 @@ const WholesaleSalesPage: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [orderItems, setOrderItems] = useState<Array<{ productId: number; quantity: number }>>([]);
   const [orderNote, setOrderNote] = useState('');
+  const [deliveryDate, setDeliveryDate] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(isCustomerPreselected ? requestedCustomerId : null);
   const [invoiceQuantities, setInvoiceQuantities] = useState<{ [key: number]: number }>({});
   const [invoicePriceTier, setInvoicePriceTier] = useState<{ [key: number]: 1 | 2 | 3 }>({});
@@ -167,6 +168,8 @@ const WholesaleSalesPage: React.FC = () => {
       type: 'venta al mayor' as const,
       customerId: selectedCustomerId,
       customerName: customer?.name || '',
+      customerAddress: [customer?.address, customer?.city, customer?.province].filter(Boolean).join(', ') || undefined,
+      deliveryDate: deliveryDate || null,
       note: orderNote.trim() || undefined,
       items: orderItems.map(i => ({
         productId: i.productId,
@@ -186,6 +189,7 @@ const WholesaleSalesPage: React.FC = () => {
       setOrderItems([]);
       setSelectedCustomerId(null);
       setOrderNote('');
+      setDeliveryDate('');
     } catch {
       dispatch(createOrderFailure('Error'));
     }
@@ -460,6 +464,16 @@ const WholesaleSalesPage: React.FC = () => {
           <Form>
             {/* 🔵 CLIENTE */}
             {!isCustomerPreselected && (
+              <>
+              <Form.Group className='mb-3'>
+                <Form.Label htmlFor='sales-order-delivery-date'>Fecha comprometida de entrega (opcional)</Form.Label>
+                <Form.Control
+                  id='sales-order-delivery-date'
+                  type='date'
+                  value={deliveryDate}
+                  onChange={event => setDeliveryDate(event.target.value)}
+                />
+              </Form.Group>
               <Form.Group className='mb-3'>
                 <Form.Label>Cliente</Form.Label>
                 <Form.Select
@@ -478,6 +492,7 @@ const WholesaleSalesPage: React.FC = () => {
                   ))}
                 </Form.Select>
               </Form.Group>
+              </>
             )}
             <Form.Group className='mb-3'>
               <Form.Label htmlFor='sales-order-note'>Nota adicional (opcional)</Form.Label>

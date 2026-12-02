@@ -1,6 +1,42 @@
 const OrderService = require('../services/OrderService');
 
 /**
+ * Omits prices, order totals and prefactura snapshots from dispatcher responses.
+ *
+ * @param {object} order Sequelize order or plain JSON response.
+ * @returns {object} Delivery-only projection.
+ */
+const toDispatchOrder = order => {
+  const data = typeof order.toJSON === 'function' ? order.toJSON() : order;
+  const safeOrder = { ...data };
+  delete safeOrder.total;
+  delete safeOrder.proforma;
+  return {
+    ...safeOrder,
+    customer: data.customer ? {
+      id: data.customer.id,
+      name: data.customer.name,
+      phone: data.customer.phone,
+      address: data.customer.address,
+      city: data.customer.city,
+      province: data.customer.province,
+    } : undefined,
+    items: (data.items || []).map(item => {
+      const safeItem = { ...item };
+      delete safeItem.unitPrice;
+      return {
+        ...safeItem,
+        product: item.product ? {
+          id: item.product.id,
+          name: item.product.name,
+          partnumber: item.product.partnumber,
+        } : undefined,
+      };
+    }),
+  };
+};
+
+/**
  * Controlador de Pedidos
  * Maneja las rutas relacionadas con gestión de pedidos.
  */
@@ -11,7 +47,7 @@ class OrderController {
    */
   async createOrder(req, res) {
     try {
-      const { type, items, customerId, note } = req.body;
+      const { type, items, customerId, note, customerAddress, deliveryDate } = req.body;
       const userId = req.user?.id;
 
       if (!userId) {
@@ -24,18 +60,26 @@ class OrderController {
       if (note !== undefined && (typeof note !== 'string' || note.length > 2000)) {
         return res.status(400).json({ message: 'La nota debe ser texto de máximo 2000 caracteres' });
       }
+      if (deliveryDate !== undefined && deliveryDate !== null && !isValidDateOnly(deliveryDate)) {
+        return res.status(400).json({ message: 'deliveryDate debe usar el formato YYYY-MM-DD' });
+      }
+      if (customerAddress !== undefined && (typeof customerAddress !== 'string' || customerAddress.length > 1000)) {
+        return res.status(400).json({ message: 'La dirección de entrega debe tener máximo 1000 caracteres' });
+      }
 
       const orderData = {
         userId,
         type,
         customerId,
+        customerAddress: typeof customerAddress === 'string' ? customerAddress.trim() || null : null,
+        deliveryDate: deliveryDate || null,
         note: typeof note === 'string' ? note.trim() || null : null,
       };
 
       const order = await OrderService.createOrder(orderData, items);
       res.status(201).json({
         message: 'Order created successfully',
-        order,
+        order: req.user.role === 'bodega' ? toDispatchOrder(order) : order,
       });
     } catch (error) {
       res.status(400).json({ message: error.message });
@@ -50,7 +94,7 @@ class OrderController {
     try {
       const { id } = req.params;
       const order = await OrderService.getOrderById(id);
-      res.json({ order });
+      res.json({ order: req.user.role === 'bodega' ? toDispatchOrder(order) : order });
     } catch (error) {
       res.status(404).json({ message: error.message });
     }
@@ -62,7 +106,7 @@ class OrderController {
    */
   async getOrders(req, res) {
     try {
-      const { type, status, userId, customerId } = req.query;
+      const { type, status, userId, customerId, createdFrom, createdTo, sortOrder } = req.query;
       const filters = {};
       if (type) filters.type = type;
       if (status) filters.status = status;
@@ -74,9 +118,30 @@ class OrderController {
         }
         filters.customerId = parsedCustomerId;
       }
+      if (createdFrom !== undefined) {
+        if (!isValidDateOnly(createdFrom)) {
+          return res.status(400).json({ message: 'createdFrom debe usar el formato YYYY-MM-DD' });
+        }
+        filters.createdFrom = createdFrom;
+      }
+      if (createdTo !== undefined) {
+        if (!isValidDateOnly(createdTo)) {
+          return res.status(400).json({ message: 'createdTo debe usar el formato YYYY-MM-DD' });
+        }
+        filters.createdTo = createdTo;
+      }
+      if (filters.createdFrom && filters.createdTo && filters.createdFrom > filters.createdTo) {
+        return res.status(400).json({ message: 'createdFrom no puede ser posterior a createdTo' });
+      }
+      if (sortOrder !== undefined && !['asc', 'desc'].includes(String(sortOrder).toLowerCase())) {
+        return res.status(400).json({ message: 'sortOrder debe ser asc o desc' });
+      }
+      filters.sortOrder = String(sortOrder || 'desc').toLowerCase();
 
       const orders = await OrderService.getOrders(filters);
-      res.json({ orders });
+      res.json({
+        orders: req.user.role === 'bodega' ? orders.map(toDispatchOrder) : orders,
+      });
     } catch (error) {
       res.status(500).json({ message: error.message });
     }
@@ -177,5 +242,18 @@ class OrderController {
     }
   }
 }
+
+/**
+ * Valida una fecha ISO sin aceptar fechas normalizadas como 2026-02-31.
+ *
+ * @param {unknown} value Fecha que llega del request.
+ * @returns {boolean} True si es una fecha calendario YYYY-MM-DD válida.
+ */
+const isValidDateOnly = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+};
 
 module.exports = new OrderController();

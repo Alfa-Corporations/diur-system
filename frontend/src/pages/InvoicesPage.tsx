@@ -36,6 +36,44 @@ type PaymentMethod = (typeof PAYMENT_OPTIONS)[number]['value'];
 type InvoiceDocumentType = Extract<NonNullable<Invoice['documentType']>, 'consumer_final' | 'sales_note'>;
 type CustomerIdentificationType = NonNullable<Invoice['customerIdentificationType']>;
 
+/**
+ * Removes cached financial and identification fields before a dispatch-only
+ * user sees an invoice while offline or during a network fallback.
+ *
+ * @param invoice Cached invoice record.
+ * @returns Operational projection with no financial amounts.
+ */
+const stripInvoiceFinancialData = (invoice: Invoice): Invoice => ({
+  id: invoice.id,
+  invoiceNumber: invoice.invoiceNumber,
+  invoiceNumberExternal: invoice.invoiceNumberExternal,
+  userId: invoice.userId,
+  customerId: invoice.customerId,
+  total: 0,
+  status: invoice.status,
+  documentType: invoice.documentType,
+  customerName: invoice.customerName,
+  customerPhone: invoice.customerPhone,
+  customerIdentificationType: 'none',
+  customerIdentification: undefined,
+  customerEmail: undefined,
+  customerAddress: undefined,
+  deliveryStatus: invoice.deliveryStatus,
+  hasDeliveryEvidence: invoice.hasDeliveryEvidence,
+  items: invoice.items?.map(item => ({
+    ...item,
+    price: 0,
+    total: 0,
+    product: item.product ? {
+      id: item.product.id,
+      name: item.product.name,
+      partnumber: item.product.partnumber,
+    } as InvoiceItem['product'] : undefined,
+  })),
+  createdAt: invoice.createdAt,
+  updatedAt: invoice.updatedAt,
+});
+
 const InvoicesPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   //const navigate = useNavigate();
@@ -46,13 +84,15 @@ const InvoicesPage: React.FC = () => {
   const { user } = useAppSelector(state => state.auth);
   const { hasPermission } = usePermissions();
   const isAdmin = user?.role === 'admin';
-  const canCreateInvoices = isAdmin || hasPermission('crear_factura');
-  const canPayInvoices = isAdmin || hasPermission('actualizar_factura');
-  const canEditInvoices = isAdmin || hasPermission('actualizar_factura');
-  const canCancelInvoices = isAdmin || hasPermission('cancelar_factura');
-  const canViewTotals = isAdmin || hasPermission('ver_totales');
+  const isDispatcher = user?.role === 'bodega';
+  const canCreateInvoices = !isDispatcher && (isAdmin || hasPermission('crear_factura'));
+  const canPayInvoices = !isDispatcher && (isAdmin || hasPermission('actualizar_factura'));
+  const canEditInvoices = !isDispatcher && (isAdmin || hasPermission('actualizar_factura'));
+  const canCancelInvoices = !isDispatcher && (isAdmin || hasPermission('cancelar_factura'));
+  const canViewTotals = !isDispatcher && (isAdmin || hasPermission('ver_totales'));
   const canUploadEvidence = isAdmin || hasPermission('actualizar_factura') || hasPermission('gestionar_items_orden') || hasPermission('actualizar_orden');
   const hasInvoiceActions = canPayInvoices || canUploadEvidence;
+  const invoiceTableColumnCount = 7 + (canViewTotals ? 2 : 0) + (hasInvoiceActions ? 1 : 0);
   const requestedCustomerId = Number(searchParams.get('customerId'));
   const customerFilterId = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0 ? requestedCustomerId : undefined;
 
@@ -144,7 +184,8 @@ const InvoicesPage: React.FC = () => {
           (includeDeleted || invoice.status !== 'cancelled') &&
           (customerFilterId === undefined || Number(invoice.customerId) === customerFilterId)
         );
-        dispatch(fetchInvoicesSuccess({ invoices: filteredInvoices, totalCount: filteredInvoices.length }));
+        const safeInvoices = isDispatcher ? filteredInvoices.map(stripInvoiceFinancialData) : filteredInvoices;
+        dispatch(fetchInvoicesSuccess({ invoices: safeInvoices, totalCount: safeInvoices.length }));
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Error al cargar facturas';
         dispatch(fetchInvoicesFailure(message));
@@ -155,13 +196,14 @@ const InvoicesPage: React.FC = () => {
             (includeDeleted || invoice.status !== 'cancelled') &&
             (customerFilterId === undefined || Number(invoice.customerId) === customerFilterId)
           );
-          dispatch(fetchInvoicesSuccess({ invoices: filteredInvoices, totalCount: filteredInvoices.length }));
+          const safeInvoices = isDispatcher ? filteredInvoices.map(stripInvoiceFinancialData) : filteredInvoices;
+          dispatch(fetchInvoicesSuccess({ invoices: safeInvoices, totalCount: safeInvoices.length }));
         } catch {
           dispatch(fetchInvoicesFailure(message));
         }
       }
     },
-    [customerFilterId, dispatch, isOnline]
+    [customerFilterId, dispatch, isDispatcher, isOnline]
   );
 
   const loadProducts = useCallback(async () => {
@@ -973,23 +1015,23 @@ const InvoicesPage: React.FC = () => {
                             <div className='invoice-mobile-meta__item'>
                               <span className='invoice-mobile-meta__label'>Cliente</span>
                               <strong>{invoice.customerName || 'Consumidor Final'}</strong>
-                              <small>{invoice.customerIdentification || '9999999999999'}</small>
+                              {!isDispatcher && <small>{invoice.customerIdentification || '9999999999999'}</small>}
                             </div>
                             <div className='invoice-mobile-meta__item'>
                               <span className='invoice-mobile-meta__label'>Documento</span>
                               <strong>{getDocumentLabel(invoice)}</strong>
-                              <small>{invoice.paymentMethod || 'Sin método'}</small>
+                              {!isDispatcher && <small>{invoice.paymentMethod || 'Sin método'}</small>}
                             </div>
                             <div className='invoice-mobile-meta__item'>
                               <span className='invoice-mobile-meta__label'>Items</span>
                               <strong>{invoice.items?.length ?? 0}</strong>
                               <small>{invoice.customerEmail || 'Sin correo registrado'}</small>
                             </div>
-                            <div className='invoice-mobile-meta__item'>
+                            {!isDispatcher && <div className='invoice-mobile-meta__item'>
                               <span className='invoice-mobile-meta__label'>Pago</span>
                               <strong>{invoice.paymentReference || 'Sin referencia'}</strong>
                               <small>Vuelto: {formatCurrency(invoice.changeAmount)}</small>
-                            </div>
+                            </div>}
                             <div className='invoice-mobile-meta__item'>
                               <span className='invoice-mobile-meta__label'>Entrega</span>
                               <strong>{invoice.deliveryStatus === 'delivered' ? 'Entregada' : 'Pendiente'}</strong>
@@ -1060,10 +1102,10 @@ const InvoicesPage: React.FC = () => {
                     <th>Fecha y hora</th>
                     <th>Cliente</th>
                     <th>Documento</th>
-                    <th>Total</th>
+                    {canViewTotals && <th>Total</th>}
                     <th>Estado</th>
                     <th>Entrega</th>
-                    <th>Método</th>
+                    {canViewTotals && <th>Método</th>}
                     <th>Items</th>
                     {hasInvoiceActions && <th>Acciones</th>}
                   </tr>
@@ -1073,7 +1115,7 @@ const InvoicesPage: React.FC = () => {
                     <React.Fragment key={invoice.id}>
                       {(index === 0 || filteredInvoices[index - 1].status !== invoice.status) && (
                         <tr className='table-light'>
-                          <th colSpan={hasInvoiceActions ? 10 : 9}>
+                          <th colSpan={invoiceTableColumnCount}>
                             {getInvoiceGroupLabel(invoice.status)} ({getInvoiceGroupCount(invoice.status)})
                           </th>
                         </tr>
@@ -1083,17 +1125,17 @@ const InvoicesPage: React.FC = () => {
                         <td>{new Date(invoice.createdAt).toLocaleString()}</td>
                         <td>
                           <div className='fw-semibold'>{invoice.customerName || 'Consumidor Final'}</div>
-                          <small className='text-muted'>{invoice.customerIdentification || '9999999999999'}</small>
+                          {!isDispatcher && <small className='text-muted'>{invoice.customerIdentification || '9999999999999'}</small>}
                         </td>
                         <td>{getDocumentLabel(invoice)}</td>
-                        <td>{formatCurrency(invoice.total)}</td>
+                        {canViewTotals && <td>{formatCurrency(invoice.total)}</td>}
                         <td>
                           <span className={`badge ${getInvoiceStatusClass(invoice.status)}`}>{getInvoiceStatusLabel(invoice.status)}</span>
                         </td>
                         <td>
                           <span className={`badge ${invoice.deliveryStatus === 'delivered' ? 'bg-success' : 'bg-secondary'}`}>{invoice.deliveryStatus === 'delivered' ? 'Entregada' : 'Pendiente'}</span>
                         </td>
-                        <td>{invoice.paymentMethod || '—'}</td>
+                        {canViewTotals && <td>{invoice.paymentMethod || '—'}</td>}
                         <td>{invoice.items?.length ?? 0}</td>
                         {hasInvoiceActions && (
                           <td>

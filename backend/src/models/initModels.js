@@ -13,6 +13,7 @@ const AccountsReceivable = require('./AccountsReceivable');
 const AccountsReceivablePayment = require('./AccountsReceivablePayment');
 const Visit = require('./Visit');
 const PushSubscription = require('./PushSubscription');
+const Proforma = require('./Proforma');
 
 const initModels = () => {
 
@@ -58,6 +59,12 @@ const initModels = () => {
   Order.belongsTo(User, { foreignKey: 'userId', as: 'user' });
   Order.belongsTo(User, { foreignKey: 'deliveryUserId', as: 'deliveryUser' });
   Order.hasMany(OrderItem, { foreignKey: 'orderId', as: 'items' });
+  Visit.hasMany(Order, { foreignKey: 'visitId', as: 'orders' });
+  Order.belongsTo(Visit, { foreignKey: 'visitId', as: 'visit' });
+  Order.hasOne(Proforma, { foreignKey: 'orderId', as: 'proforma' });
+  Proforma.belongsTo(Order, { foreignKey: 'orderId', as: 'order' });
+  Proforma.belongsTo(Visit, { foreignKey: 'visitId', as: 'visit' });
+  Proforma.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
 
   // Asociaciones de Item de Pedido
   OrderItem.belongsTo(Order, { foreignKey: 'orderId', as: 'order' });

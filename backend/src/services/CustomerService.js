@@ -65,6 +65,8 @@ class CustomerService {
         email: String(record.email || '').trim().toLowerCase() || null,
         phone: String(record.phone || '').trim() || null,
         address: String(record.address || '').trim() || null,
+        city: String(record.city || '').trim() || null,
+        province: String(record.province || '').trim() || null,
         isFinalConsumer: false,
       };
 

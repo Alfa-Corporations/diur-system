@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Badge, Button, Form, Spinner } from 'react-bootstrap';
 import type { Order } from '../../../shared/types';
 import apiService from '../services/apiService';
+import { getDeliveryTiming, useBusinessDate } from '../utils/orderDelivery';
 
 type DispatchLine = {
   order: Order;
@@ -18,6 +19,10 @@ const OrderDispatchPage: React.FC = () => {
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'customer' | 'product'>('customer');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  const today = useBusinessDate();
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -72,6 +77,43 @@ const OrderDispatchPage: React.FC = () => {
       }))
       .filter(({ item }) => item.dispatchStatus === 'en_local' && Number(item.quantityLoaded) > 0)), [orders]);
 
+  /**
+   * Filtra y ordena copias de las líneas para no alterar el orden recibido del API.
+   * La búsqueda combina cliente, identificación y producto.
+   */
+  const filterAndSortLines = useCallback((source: DispatchLine[]) => {
+    const query = search.trim().toLocaleLowerCase();
+    return source.filter(({ order, item }) => {
+      if (!query) return true;
+      return [
+        order.customer?.name,
+        order.customer?.identificationNumber,
+        order.customerName,
+        item.product?.name,
+      ].some(value => String(value || '').toLocaleLowerCase().includes(query));
+    }).slice().sort((first, second) => {
+      const firstValue = sortBy === 'customer'
+        ? first.order.customer?.name || first.order.customerName || ''
+        : first.item.product?.name || '';
+      const secondValue = sortBy === 'customer'
+        ? second.order.customer?.name || second.order.customerName || ''
+        : second.item.product?.name || '';
+      const comparison = String(firstValue).localeCompare(String(secondValue), 'es', { sensitivity: 'base' });
+      return (sortDirection === 'asc' ? comparison : -comparison) || first.item.id - second.item.id;
+    });
+  }, [search, sortBy, sortDirection]);
+  const visibleLines = useMemo(() => filterAndSortLines(lines), [filterAndSortLines, lines]);
+  const visibleReadyLines = useMemo(() => filterAndSortLines(readyLines), [filterAndSortLines, readyLines]);
+  const loadedUnitCount = useMemo(() => {
+    const seenItems = new Set<number>();
+    return lines.reduce((total, line) => {
+      if (seenItems.has(line.item.id) || line.item.dispatchStatus !== 'cargando') return total;
+      seenItems.add(line.item.id);
+      return total + Math.min(line.remaining, Number(line.item.quantityLoaded || 0));
+    }, 0);
+  }, [lines]);
+
+  /** Persiste la cantidad física de carga y actualiza la lista desde la respuesta del servidor. */
   const registerLoad = async (line: DispatchLine) => {
     const value = quantities[line.item.id] ?? String(line.item.quantityLoaded || 0);
     const quantityLoaded = Number(value);
@@ -101,6 +143,7 @@ const OrderDispatchPage: React.FC = () => {
     }
   };
 
+  /** Confirma que las unidades cargadas llegaron al local antes de su entrega. */
   const markArrival = async (line: DispatchLine) => {
     setBusyItem(line.item.id);
     setError('');
@@ -121,11 +164,13 @@ const OrderDispatchPage: React.FC = () => {
 
   const renderLine = (line: DispatchLine, isReady = false) => {
     const { order, item, remaining } = line;
+    const deliveryTiming = getDeliveryTiming(order.deliveryDate, remaining, today);
     return (
       <article className='order-dispatch-line' key={item.id}>
         <div className='order-dispatch-line__info'>
           <strong>{item.product?.name || `Producto #${item.productId}`}</strong>
           <span>{order.customer?.name || order.customerName || 'Cliente sin asignar'} · Orden #{order.id}</span>
+          {deliveryTiming && <Badge bg={deliveryTiming.variant} className='order-dispatch-delay'>{deliveryTiming.label}</Badge>}
           {order.note && <small>Nota: {order.note}</small>}
           <small>Solicitado: {item.quantityRequested} · Facturado: {item.quantityProcessed} · Pendiente: {remaining}</small>
         </div>
@@ -210,9 +255,28 @@ const OrderDispatchPage: React.FC = () => {
           <div><Badge bg='primary'>1</Badge><h2>Carga en bodega</h2></div>
           <span>Indica la cantidad física que sí se lleva. Esa cantidad se reserva del inventario.</span>
         </div>
+        <div className='order-dispatch-filters'>
+          <Form.Control
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            placeholder='Buscar cliente, identificación o producto'
+            aria-label='Buscar productos por cliente o nombre'
+          />
+          <Form.Select value={sortBy} onChange={event => setSortBy(event.target.value as 'customer' | 'product')} aria-label='Ordenar productos'>
+            <option value='customer'>Ordenar por cliente</option>
+            <option value='product'>Ordenar por producto</option>
+          </Form.Select>
+          <Button
+            variant='outline-secondary'
+            onClick={() => setSortDirection(current => current === 'asc' ? 'desc' : 'asc')}
+            aria-label={`Cambiar a orden ${sortDirection === 'asc' ? 'descendente' : 'ascendente'}`}
+          >
+            {sortDirection === 'asc' ? 'Ascendente ↑' : 'Descendente ↓'}
+          </Button>
+        </div>
         {loading ? <div className='pending-products-state'><Spinner animation='border' /><span>Cargando órdenes…</span></div>
-          : lines.length === 0 ? <p className='order-dispatch-empty'>No hay productos pendientes de carga.</p>
-            : lines.map(line => renderLine(line))}
+          : visibleLines.length === 0 ? <p className='order-dispatch-empty'>{lines.length ? 'No hay resultados para la búsqueda.' : 'No hay productos pendientes de carga.'}</p>
+            : visibleLines.map(line => renderLine(line))}
       </section>
 
       <section className='order-dispatch-stage'>
@@ -221,9 +285,14 @@ const OrderDispatchPage: React.FC = () => {
           <span>Al llegar del almacén, confirma los productos antes de enviarlos a entrega.</span>
         </div>
         {loading ? <div className='pending-products-state'><Spinner animation='border' /><span>Cargando órdenes…</span></div>
-          : readyLines.length === 0 ? <p className='order-dispatch-empty'>Todavía no hay productos recibidos en el local.</p>
-            : readyLines.map(line => renderLine(line, true))}
+          : visibleReadyLines.length === 0 ? <p className='order-dispatch-empty'>{readyLines.length ? 'No hay resultados para la búsqueda.' : 'Todavía no hay productos recibidos en el local.'}</p>
+            : visibleReadyLines.map(line => renderLine(line, true))}
       </section>
+      <aside className='dispatch-load-counter' aria-live='polite' aria-label='Cantidad de unidades cargadas'>
+        <span>Colchones cargados</span>
+        <strong>{loadedUnitCount}</strong>
+        <small>unidades en despacho</small>
+      </aside>
     </main>
   );
 };

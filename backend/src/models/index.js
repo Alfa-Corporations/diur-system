@@ -13,6 +13,7 @@ const AccountsReceivable = require('./AccountsReceivable');
 const AccountsReceivablePayment = require('./AccountsReceivablePayment');
 const Visit = require('./Visit');
 const PushSubscription = require('./PushSubscription');
+const Proforma = require('./Proforma');
 
 module.exports = {
   User,
@@ -28,5 +29,6 @@ module.exports = {
   AccountsReceivable,
   AccountsReceivablePayment,
   Visit,
-  PushSubscription
+  PushSubscription,
+  Proforma
 };

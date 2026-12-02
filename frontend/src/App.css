@@ -377,6 +377,23 @@
   margin-bottom: 1.5rem;
 }
 
+.pending-deliveries-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(160px, 0.8fr) minmax(180px, 0.9fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 1.25rem;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.pending-deliveries-filters .form-label {
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
 .pending-stat-card {
   display: flex;
   flex-direction: column;
@@ -552,6 +569,10 @@
   .pending-deliveries-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.65rem;
+  }
+
+  .pending-deliveries-filters {
+    grid-template-columns: 1fr;
   }
 
   .pending-stat-card {
@@ -1145,6 +1166,21 @@
   gap: 0.5rem;
 }
 
+.orders-dashboard-date-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.orders-dashboard-date-filters .form-label {
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
 .list-products {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 0.8rem;
@@ -1215,6 +1251,10 @@
 
   .orders-dashboard-filters .btn {
     flex: 1 1 calc(50% - 0.5rem);
+  }
+
+  .orders-dashboard-date-filters {
+    grid-template-columns: 1fr;
   }
 
   .product-image-editor {
@@ -1450,6 +1490,45 @@
   font-size: 0.88rem;
 }
 
+.order-dispatch-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(180px, 240px) auto;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.order-dispatch-delay {
+  width: fit-content;
+  margin-top: 6px;
+}
+
+.dispatch-load-counter {
+  position: fixed;
+  z-index: 1020;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: grid;
+  min-width: 150px;
+  padding: 12px 18px;
+  border: 1px solid #bfdbfe;
+  border-radius: 16px;
+  background: #eff6ff;
+  box-shadow: 0 8px 26px rgb(22 46 78 / 18%);
+  color: #123769;
+  text-align: center;
+}
+
+.dispatch-load-counter span,
+.dispatch-load-counter small {
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.dispatch-load-counter strong {
+  font-size: 1.8rem;
+  line-height: 1.15;
+}
+
 .order-dispatch-line {
   display: flex;
   align-items: center;
@@ -1599,6 +1678,17 @@
 
   .order-dispatch-stage {
     padding: 14px;
+  }
+
+  .order-dispatch-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .dispatch-load-counter {
+    right: 12px;
+    bottom: 12px;
+    min-width: 122px;
+    padding: 9px 12px;
   }
 
   .order-dispatch-line__action {
