@@ -83,15 +83,15 @@ const authorize = (...requiredPermissions) => {
 };
 
 /**
- * Permite que bodega consulte únicamente los endpoints de lectura de facturas.
- * Las acciones de escritura mantienen su autorización normal y no se amplían.
+ * Permite que el rol despachador consulte facturas operativas.
+ * Las acciones de escritura tienen permisos independientes y explícitos.
  *
  * @param {import('express').Request} req Request autenticado.
  * @param {import('express').Response} res Response HTTP.
  * @param {import('express').NextFunction} next Siguiente middleware.
  */
 const authorizeInvoiceRead = (req, res, next) => {
-  if (req.user?.role === 'bodega') return next();
+  if (req.user?.role === 'despachador') return next();
   return authorize('leer_factura')(req, res, next);
 };
 
@@ -103,24 +103,58 @@ const authorizeInvoiceRead = (req, res, next) => {
  * @param {import('express').NextFunction} next Siguiente middleware.
  */
 const authorizeInvoiceFinanceRead = (...permissions) => (req, res, next) => {
-  if (req.user?.role === 'bodega') {
-    return res.status(403).json({ message: 'Bodega no tiene acceso a información financiera.' });
+  if (req.user?.role === 'despachador') {
+    return res.status(403).json({ message: 'El rol despachador no tiene acceso a información financiera.' });
   }
   return authorize(...permissions)(req, res, next);
 };
 
 /**
- * Impide operaciones financieras de factura para el rol operativo de bodega,
- * incluso si una asignación individual antigua contiene permisos de escritura.
+ * Deniega operaciones administrativas de factura para el despachador, incluso
+ * si conserva asignaciones antiguas; los pagos usan su autorización específica.
  *
  * @param {string} permission Permiso requerido por la acción financiera.
  * @returns {import('express').RequestHandler} Middleware de autorización.
  */
 const authorizeInvoiceMutation = permission => (req, res, next) => {
-  if (req.user?.role === 'bodega') {
-    return res.status(403).json({ message: 'Bodega solo puede consultar facturas para el despacho.' });
+  if (req.user?.role === 'despachador') {
+    return res.status(403).json({ message: 'El despachador no puede ejecutar esta acción administrativa sobre facturas.' });
   }
   return authorize(permission)(req, res, next);
+};
+
+/**
+ * Autoriza el registro de cobros sin habilitar edición, cancelación ni envíos
+ * de correo de facturas al despachador.
+ *
+ * @param {import('express').Request} req Request autenticado.
+ * @param {import('express').Response} res Response HTTP.
+ * @param {import('express').NextFunction} next Siguiente middleware.
+ */
+const authorizeInvoicePayment = (req, res, next) => {
+  if (req.user?.role === 'admin') return next();
+  if (req.user?.role !== 'despachador') return authorize('actualizar_factura')(req, res, next);
+  return (async () => {
+    const canRegisterPayment = await PermissionService.userHasPermission(req.user.id, 'registrar_pago_factura');
+    const canViewTotals = await PermissionService.userHasPermission(req.user.id, 'ver_totales');
+    if (!canRegisterPayment || !canViewTotals) {
+      return res.status(403).json({ message: 'Registrar cobros requiere registrar_pago_factura y ver_totales.' });
+    }
+    return next();
+  })().catch(next);
+};
+
+/**
+ * Autoriza el cierre de entrega con evidencia, sin conceder acciones de cobro.
+ *
+ * @param {import('express').Request} req Request autenticado.
+ * @param {import('express').Response} res Response HTTP.
+ * @param {import('express').NextFunction} next Siguiente middleware.
+ */
+const authorizeInvoiceDeliveryClose = (req, res, next) => {
+  if (req.user?.role === 'admin') return next();
+  if (req.user?.role === 'despachador') return authorize('cerrar_entrega_factura')(req, res, next);
+  return authorize('actualizar_factura', 'gestionar_items_orden', 'actualizar_orden')(req, res, next);
 };
 
 const requirePasswordChange = (req, res, next) => {
@@ -139,6 +173,8 @@ module.exports = {
   authorizeInvoiceRead,
   authorizeInvoiceFinanceRead,
   authorizeInvoiceMutation,
+  authorizeInvoicePayment,
+  authorizeInvoiceDeliveryClose,
   requirePasswordChange,
   limitLoginAttempts,
 };

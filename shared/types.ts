@@ -8,7 +8,7 @@ export interface User {
   id: number;
   username: string;
   email: string;
-  role: 'admin' | 'caja' | 'bodega' | 'vendedor';
+  role: 'admin' | 'caja' | 'despachador' | 'vendedor';
   permissions?: Permission[];
   mustChangePassword?: boolean;
   isActive: boolean;
@@ -157,7 +157,7 @@ export interface Proforma {
   id: number;
   proformaNumber: string;
   orderId: number;
-  visitId: number;
+  visitId: number | null;
   createdBy: number;
   status: 'pending' | 'cancelled';
   total: number;

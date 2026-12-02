@@ -10,10 +10,13 @@ const { v4: uuidv4 } = require('uuid');
  * Incluye creación, cálculo de totales y validaciones de stock.
  */
 class InvoiceService {
-  async saveDeliveryEvidence(id, filename) {
+  async saveDeliveryEvidence(id, filename, userRole) {
     const invoice = await Invoice.findByPk(id);
     if (!invoice) throw new Error('Factura no encontrada.');
     if (invoice.status === 'cancelled') throw new Error('No se puede adjuntar una foto a una factura eliminada.');
+    if (userRole === 'despachador' && invoice.deliveryStatus === 'delivered') {
+      throw new Error('No se puede reemplazar la evidencia de una entrega ya cerrada.');
+    }
 
     const previousFilename = invoice.deliveryEvidence;
     await invoice.update({ deliveryEvidence: filename, hasDeliveryEvidence: true });
@@ -297,6 +300,21 @@ class InvoiceService {
     }
 
     return invoice;
+  }
+
+  /**
+   * Marca una factura como entregada solo cuando ya existe evidencia guardada.
+   *
+   * @param {number|string} id Factura entregada.
+   * @returns {Promise<Object>} Factura con deliveryStatus delivered.
+   */
+  async closeInvoiceDelivery(id) {
+    const invoice = await this.getInvoiceById(id);
+    if (invoice.status === 'cancelled') throw new Error('No se puede cerrar la entrega de una factura cancelada.');
+    if (!invoice.hasDeliveryEvidence || !invoice.deliveryEvidence) {
+      throw new Error('Adjunta primero la foto de entrega para cerrar la factura.');
+    }
+    return InvoiceRepository.update(id, { deliveryStatus: 'delivered' });
   }
 
   async markInvoiceEmailSent(id, email) {

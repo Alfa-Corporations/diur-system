@@ -81,13 +81,44 @@ class OrderService {
    * @returns {Promise<{proforma: object, order: object, created: boolean}>}
    */
   async linkOrderToVisitAndCreateProforma(visitId, orderId, userId, role) {
+    return this.generateOrderProforma(orderId, userId, role, visitId, true);
+  }
+
+  /**
+   * Generates an idempotent proforma for an existing sale order without
+   * requiring a customer visit.
+   *
+   * @param {number} orderId Sale order identifier.
+   * @param {number} userId Authenticated user creating or retrieving the proforma.
+   * @param {string} role User role; the endpoint permission controls access.
+   * @returns {Promise<{proforma: object, order: object, created: boolean}>}
+   */
+  async createOrderProforma(orderId, userId, role) {
+    return this.generateOrderProforma(orderId, userId, role, null, false);
+  }
+
+  /**
+   * Creates or returns the unique pending proforma for an order in a transaction.
+   * Visit-linked calls also validate visit ownership and the customer relationship.
+   *
+   * @param {number} orderId Sale order identifier.
+   * @param {number} userId Authenticated user.
+   * @param {string} role User role used for legacy visit ownership checks.
+   * @param {?number} visitId Optional visit to associate with the order.
+   * @param {boolean} enforceVisitOwnership Whether to enforce visit/order ownership.
+   * @returns {Promise<{proforma: object, order: object, created: boolean}>}
+   */
+  async generateOrderProforma(orderId, userId, role, visitId = null, enforceVisitOwnership = false) {
     return db.transaction(async transaction => {
-      const visit = await Visit.findByPk(visitId, {
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      if (!visit || (role !== 'admin' && Number(visit.userId) !== Number(userId))) {
-        throw new Error('Visita no encontrada o no autorizada');
+      let visit = null;
+      if (visitId !== null) {
+        visit = await Visit.findByPk(visitId, {
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!visit || (enforceVisitOwnership && role !== 'admin' && Number(visit.userId) !== Number(userId))) {
+          throw new Error('Visita no encontrada o no autorizada');
+        }
       }
 
       const order = await Order.findByPk(orderId, {
@@ -95,16 +126,16 @@ class OrderService {
         lock: transaction.LOCK.UPDATE,
       });
       if (!order) throw new Error('Orden no encontrada');
-      if (role !== 'admin' && Number(order.userId) !== Number(userId)) {
+      if (enforceVisitOwnership && role !== 'admin' && Number(order.userId) !== Number(userId)) {
         throw new Error('Orden no encontrada o no autorizada');
       }
       if (order.type === 'compra' || order.status === 'cancelado') {
         throw new Error('Selecciona una orden de venta activa');
       }
-      if (Number(order.customerId) !== Number(visit.customerId)) {
+      if (visit && Number(order.customerId) !== Number(visit.customerId)) {
         throw new Error('La orden debe pertenecer al mismo cliente de la visita');
       }
-      if (order.visitId && Number(order.visitId) !== Number(visit.id)) {
+      if (visit && order.visitId && Number(order.visitId) !== Number(visit.id)) {
         throw new Error('La orden ya está vinculada a otra visita');
       }
 
@@ -114,8 +145,15 @@ class OrderService {
         lock: transaction.LOCK.UPDATE,
       });
       if (existing) {
-        if (Number(existing.visitId) !== Number(visit.id)) {
+        if (existing.status === 'cancelled') {
+          throw new Error('La prefactura de esta orden fue cancelada y no puede reutilizarse');
+        }
+        if (visit && existing.visitId && Number(existing.visitId) !== Number(visit.id)) {
           throw new Error('La prefactura ya está asociada a otra visita');
+        }
+        if (visit && !existing.visitId) {
+          await existing.update({ visitId: visit.id }, { transaction });
+          await order.update({ visitId: visit.id }, { transaction });
         }
         return {
           proforma: existing,
@@ -159,7 +197,7 @@ class OrderService {
       const proformaTotal = itemsSnapshot.reduce((sum, item) => sum + item.total, 0);
       const customerSnapshot = {
         id: customer?.id ?? null,
-        name: customer?.name || 'Cliente',
+        name: customer?.name || order.customerName || 'Cliente',
         identificationType: customer?.identificationType || 'none',
         identificationNumber: customer?.identificationNumber || null,
         phone: customer?.phone || null,
@@ -168,11 +206,11 @@ class OrderService {
         province: customer?.province || null,
       };
 
-      await order.update({ visitId: visit.id }, { transaction });
+      if (visit) await order.update({ visitId: visit.id }, { transaction });
       const proforma = await Proforma.create({
         proformaNumber: `PRE-${new Date().getFullYear()}-${uuidv4().slice(0, 8).toUpperCase()}`,
         orderId: order.id,
-        visitId: visit.id,
+        visitId: visit?.id || null,
         createdBy: userId,
         status: 'pending',
         total: proformaTotal,

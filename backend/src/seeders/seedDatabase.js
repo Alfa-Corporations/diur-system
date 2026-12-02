@@ -29,7 +29,7 @@ const seedDatabase = async () => {
     const usersData = [
       { username: 'admin', email: 'admin@diur.com', password: await bcrypt.hash('admin123', 10), role: 'admin' },
       { username: 'cashier', email: 'cashier@diur.com', password: await bcrypt.hash('cashier123', 10), role: 'caja' },
-      { username: 'warehouse', email: 'warehouse@diur.com', password: await bcrypt.hash('warehouse123', 10), role: 'bodega' },
+      { username: 'dispatcher', email: 'dispatcher@diur.com', password: await bcrypt.hash('warehouse123', 10), role: 'despachador' },
     ];
 
     const users = [];

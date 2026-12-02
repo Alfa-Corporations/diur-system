@@ -460,6 +460,19 @@ class ApiService {
     return response.data;
   }
 
+  /**
+   * Completes an invoice delivery after the dispatcher has attached photo evidence.
+   *
+   * @param id Invoice identifier.
+   * @returns Updated invoice returned by the authorized delivery endpoint.
+   */
+  async closeInvoiceDelivery(id: number): Promise<Invoice> {
+    if (this.isOffline()) throw new Error('Conéctate a internet para confirmar la entrega.');
+    const response = await this.api.patch<{ invoice: Invoice }>(`/invoices/${id}/delivery-status`);
+    await localDBService.saveInvoice(response.data.invoice);
+    return response.data.invoice;
+  }
+
   async createInvoice(invoiceData: CreateInvoiceRequest): Promise<Invoice> {
     if (this.isOffline()) {
       const user = this.getStoredUser();
@@ -627,8 +640,8 @@ class ApiService {
 
   // Cuentas por cobrar
   async getAccountsReceivable(params?: { status?: string; customerId?: number }): Promise<{ accounts: any[] }> {
-    if (store.getState().auth.user?.role === 'bodega') {
-      throw new Error('Bodega no tiene acceso a información financiera.');
+    if (store.getState().auth.user?.role === 'despachador') {
+      throw new Error('Despachador no tiene acceso a información financiera.');
     }
     if (this.isOffline()) {
       const cached = await localDBService.getAccounts();
@@ -644,16 +657,16 @@ class ApiService {
   }
 
   async getAccountsReceivableById(id: number): Promise<any> {
-    if (store.getState().auth.user?.role === 'bodega') {
-      throw new Error('Bodega no tiene acceso a información financiera.');
+    if (store.getState().auth.user?.role === 'despachador') {
+      throw new Error('Despachador no tiene acceso a información financiera.');
     }
     const response = await this.api.get(`/accounts-receivable/${id}`);
     return response.data.account;
   }
 
   async payAccountReceivable(id: number, amount: number, opts?: { paymentMethod?: string; paymentReference?: string }): Promise<{ account: any; payment: any }> {
-    if (store.getState().auth.user?.role === 'bodega') {
-      throw new Error('Bodega no tiene acceso a información financiera.');
+    if (store.getState().auth.user?.role === 'despachador') {
+      throw new Error('Despachador no tiene acceso a información financiera.');
     }
     if (this.isOffline()) {
       const existing = (await localDBService.getAccounts()).find(account => account.id === id);
@@ -707,13 +720,13 @@ class ApiService {
         const difference = new Date(first.createdAt).getTime() - new Date(second.createdAt).getTime();
         return params?.sortOrder === 'asc' ? difference : -difference;
       });
-      if (store.getState().auth.user?.role === 'bodega') {
+      if (store.getState().auth.user?.role === 'despachador') {
         orders = orders.map(toDispatchOrderView);
       }
       return { orders, totalCount: orders.length };
     }
     const response = await this.api.get('/orders', { params });
-    const isDispatcher = store.getState().auth.user?.role === 'bodega';
+    const isDispatcher = store.getState().auth.user?.role === 'despachador';
     const orders = isDispatcher
       ? response.data.orders.map(toDispatchOrderView)
       : response.data.orders;
@@ -727,11 +740,11 @@ class ApiService {
   async getOrderById(id: number): Promise<Order> {
     if (this.isOffline()) {
       const order = await localDBService.getOrderById(id);
-      if (order) return store.getState().auth.user?.role === 'bodega' ? toDispatchOrderView(order) : order;
+      if (order) return store.getState().auth.user?.role === 'despachador' ? toDispatchOrderView(order) : order;
       throw new Error('El pedido no está disponible en los datos guardados en este dispositivo.');
     }
     const response = await this.api.get<{ order: Order }>(`/orders/${id}`);
-    return store.getState().auth.user?.role === 'bodega' ? toDispatchOrderView(response.data.order) : response.data.order;
+    return store.getState().auth.user?.role === 'despachador' ? toDispatchOrderView(response.data.order) : response.data.order;
   }
 
   /**
@@ -755,6 +768,29 @@ class ApiService {
       await localDBService.saveOrder({
         ...cachedOrder,
         visitId,
+        proforma: response.data.proforma,
+      });
+    }
+    return response.data;
+  }
+
+  /**
+   * Requests an idempotent proforma for an order without requiring a visit.
+   *
+   * @param orderId Existing sale order identifier.
+   * @returns Proforma snapshot and whether this call created it.
+   */
+  async createOrderProforma(
+    orderId: number,
+  ): Promise<{ proforma: Proforma; order: Order; created: boolean }> {
+    if (this.isOffline()) throw new Error('Conéctate a internet para generar la prefactura.');
+    const response = await this.api.post<{ proforma: Proforma; order: Order; created: boolean }>(
+      `/orders/${orderId}/proforma`,
+    );
+    const cachedOrder = await localDBService.getOrderById(orderId);
+    if (cachedOrder) {
+      await localDBService.saveOrder({
+        ...cachedOrder,
         proforma: response.data.proforma,
       });
     }

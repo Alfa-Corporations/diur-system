@@ -79,7 +79,7 @@ class OrderController {
       const order = await OrderService.createOrder(orderData, items);
       res.status(201).json({
         message: 'Order created successfully',
-        order: req.user.role === 'bodega' ? toDispatchOrder(order) : order,
+        order: req.user.role === 'despachador' ? toDispatchOrder(order) : order,
       });
     } catch (error) {
       res.status(400).json({ message: error.message });
@@ -94,9 +94,30 @@ class OrderController {
     try {
       const { id } = req.params;
       const order = await OrderService.getOrderById(id);
-      res.json({ order: req.user.role === 'bodega' ? toDispatchOrder(order) : order });
+      res.json({ order: req.user.role === 'despachador' ? toDispatchOrder(order) : order });
     } catch (error) {
       res.status(404).json({ message: error.message });
+    }
+  }
+
+  /**
+   * Generates or returns the unique non-tax proforma associated with an order.
+   *
+   * @param {import('express').Request} req Order ID and authenticated manager.
+   * @param {import('express').Response} res Proforma snapshot and idempotency result.
+   */
+  async createOrderProforma(req, res) {
+    const orderId = Number(req.params.id);
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ message: 'El identificador de orden debe ser un entero positivo' });
+    }
+
+    try {
+      const result = await OrderService.createOrderProforma(orderId, req.user.id, req.user.role);
+      return res.status(result.created ? 201 : 200).json(result);
+    } catch (error) {
+      const status = error.message.includes('no encontrada') || error.message.includes('no encontrado') ? 404 : 400;
+      return res.status(status).json({ message: error.message });
     }
   }
 
@@ -140,7 +161,7 @@ class OrderController {
 
       const orders = await OrderService.getOrders(filters);
       res.json({
-        orders: req.user.role === 'bodega' ? orders.map(toDispatchOrder) : orders,
+        orders: req.user.role === 'despachador' ? orders.map(toDispatchOrder) : orders,
       });
     } catch (error) {
       res.status(500).json({ message: error.message });

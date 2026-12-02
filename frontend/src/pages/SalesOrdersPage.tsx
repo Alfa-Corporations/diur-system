@@ -15,6 +15,7 @@ import apiService from '../services/apiService';
 import socketService from '../services/socketService';
 import type { Order, OrderItem, RealtimeNotification } from '../../../shared/types';
 import { Html5Qrcode } from 'html5-qrcode';
+import { buildFactoryProformaWhatsAppMessage } from '../utils/orderMessaging';
 
 const WholesaleSalesPage: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -26,7 +27,8 @@ const WholesaleSalesPage: React.FC = () => {
   const { hasPermission } = usePermissions();
   const canCreateOrder = user?.role === 'admin' || hasPermission('crear_orden');
   const canCancelOrder = user?.role === 'admin' || hasPermission('cancelar_orden');
-  const canCreateInvoice = user?.role !== 'bodega' && (user?.role === 'admin' || hasPermission('crear_factura'));
+  const canCreateInvoice = user?.role !== 'despachador' && (user?.role === 'admin' || hasPermission('crear_factura'));
+  const canCreateProforma = user?.role === 'admin' || hasPermission('generar_prefactura');
   const requestedCustomerId = Number(new URLSearchParams(window.location.search).get('customerId'));
   const isCustomerPreselected = Number.isSafeInteger(requestedCustomerId) && requestedCustomerId > 0;
 
@@ -43,6 +45,9 @@ const WholesaleSalesPage: React.FC = () => {
   const [filters, setFilters] = useState({ search: '' });
   const [showScanner, setShowScanner] = useState(false);
   const [invoiceNumber, setInvoiceNumber] = useState(0);
+  const [proformaLoading, setProformaLoading] = useState(false);
+  const [proformaLink, setProformaLink] = useState<{ orderId: number; number: string; url: string; created: boolean } | null>(null);
+  const [proformaError, setProformaError] = useState('');
 
   // =========================
   // SCANNER
@@ -137,6 +142,38 @@ const WholesaleSalesPage: React.FC = () => {
       dispatch(fetchCustomersFailure('Error'));
     }
   }, [dispatch]);
+
+  /**
+   * Generates the server-side proforma snapshot, then exposes a user-clicked
+   * WhatsApp link so the operator chooses the factory contact explicitly.
+   *
+   * @param order Existing sale order selected in the detail modal.
+   */
+  const handleGenerateProforma = async (order: Order) => {
+    setProformaLoading(true);
+    setProformaError('');
+    setProformaLink(null);
+    try {
+      const result = await apiService.createOrderProforma(order.id);
+      setSelectedOrder(current => current?.id === order.id
+        ? { ...current, proforma: result.proforma }
+        : current);
+      const link = buildFactoryProformaWhatsAppMessage(
+        { ...order, proforma: result.proforma },
+        result.proforma,
+      );
+      setProformaLink({
+        orderId: order.id,
+        number: result.proforma.proformaNumber,
+        url: link.url,
+        created: result.created,
+      });
+    } catch (generationError) {
+      setProformaError(generationError instanceof Error ? generationError.message : 'No se pudo generar la prefactura.');
+    } finally {
+      setProformaLoading(false);
+    }
+  };
 
   const handleSocketNotification = useCallback((notification: RealtimeNotification) => {
     const data = notification.data as { resource?: string } | null;
@@ -417,6 +454,8 @@ const WholesaleSalesPage: React.FC = () => {
                   size='sm'
                   onClick={() => {
                     setSelectedOrder(order);
+                    setProformaLink(null);
+                    setProformaError('');
                     setInvoiceQuantities({});
                     setInvoicePriceTier({});
                   }}
@@ -675,6 +714,40 @@ const WholesaleSalesPage: React.FC = () => {
                   <Button variant='success' onClick={() => handleBulkInvoice(selectedOrder.id)} disabled={invoiceLoading || selectedOrder.status === 'cancelado' || !Object.values(invoiceQuantities).some(q => q > 0)}>
                     {invoiceLoading ? 'Facturando...' : '📄 Facturar Seleccionados'}
                   </Button>
+                </div>
+              )}
+              {canCreateProforma && selectedOrder.status !== 'cancelado' && (
+                <div className='mb-3 p-3 border rounded bg-light'>
+                  <Button
+                    variant='outline-primary'
+                    onClick={() => void handleGenerateProforma(selectedOrder)}
+                    disabled={proformaLoading || !isOnline || selectedOrder.type === 'compra'}
+                  >
+                    {proformaLoading ? 'Generando prefactura...' : selectedOrder.proforma ? 'Preparar WhatsApp para fábrica' : 'Generar prefactura y preparar WhatsApp'}
+                  </Button>
+                  {proformaError && <Alert variant='danger' className='mt-2 mb-0'>{proformaError}</Alert>}
+                  {proformaLink?.orderId === selectedOrder.id && (
+                    <Alert variant='success' className='mt-2 mb-0'>
+                      <div>
+                        {proformaLink.created ? 'Prefactura creada' : 'Se reutilizó la prefactura existente'}: {proformaLink.number}.
+                        {' '}Este documento no es una factura tributaria.
+                      </div>
+                      {!selectedOrder.customerAddress && !selectedOrder.customer?.address && (
+                        <div className='mt-1'>No consta una dirección de entrega; confirma la dirección antes de enviar el pedido.</div>
+                      )}
+                      <Button
+                        as='a'
+                        href={proformaLink.url}
+                        target='_blank'
+                        rel='noopener noreferrer'
+                        variant='success'
+                        size='sm'
+                        className='mt-2'
+                      >
+                        Abrir WhatsApp y elegir contacto
+                      </Button>
+                    </Alert>
+                  )}
                 </div>
               )}
 

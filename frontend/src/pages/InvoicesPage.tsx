@@ -84,13 +84,17 @@ const InvoicesPage: React.FC = () => {
   const { user } = useAppSelector(state => state.auth);
   const { hasPermission } = usePermissions();
   const isAdmin = user?.role === 'admin';
-  const isDispatcher = user?.role === 'bodega';
+  const isDispatcher = user?.role === 'despachador';
   const canCreateInvoices = !isDispatcher && (isAdmin || hasPermission('crear_factura'));
-  const canPayInvoices = !isDispatcher && (isAdmin || hasPermission('actualizar_factura'));
+  const canPayInvoices = isAdmin
+    || (!isDispatcher && hasPermission('actualizar_factura'))
+    || (isDispatcher && hasPermission('registrar_pago_factura') && hasPermission('ver_totales'));
   const canEditInvoices = !isDispatcher && (isAdmin || hasPermission('actualizar_factura'));
   const canCancelInvoices = !isDispatcher && (isAdmin || hasPermission('cancelar_factura'));
-  const canViewTotals = !isDispatcher && (isAdmin || hasPermission('ver_totales'));
-  const canUploadEvidence = isAdmin || hasPermission('actualizar_factura') || hasPermission('gestionar_items_orden') || hasPermission('actualizar_orden');
+  const canViewTotals = isDispatcher ? canPayInvoices : isAdmin || hasPermission('ver_totales');
+  const canUploadEvidence = isDispatcher
+    ? hasPermission('cerrar_entrega_factura')
+    : isAdmin || hasPermission('actualizar_factura') || hasPermission('gestionar_items_orden') || hasPermission('actualizar_orden');
   const hasInvoiceActions = canPayInvoices || canUploadEvidence;
   const invoiceTableColumnCount = 7 + (canViewTotals ? 2 : 0) + (hasInvoiceActions ? 1 : 0);
   const requestedCustomerId = Number(searchParams.get('customerId'));
@@ -124,6 +128,7 @@ const InvoicesPage: React.FC = () => {
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceUploading, setEvidenceUploading] = useState(false);
   const [evidenceError, setEvidenceError] = useState('');
+  const [closingDeliveryId, setClosingDeliveryId] = useState<number | null>(null);
   const adjustLocalProductStock = async (items: InvoiceItem[], multiplier: 1 | -1) => {
     const currentProducts = await localDBService.getProducts();
     const updatedProducts = currentProducts
@@ -391,6 +396,26 @@ const InvoicesPage: React.FC = () => {
         total: toNumber(item.total)
       }))
     } as Invoice);
+  };
+
+  /**
+   * Completes the delivery only after the backend confirms saved photo evidence.
+   * The endpoint does not change payment or tax status.
+   *
+   * @param invoice Invoice whose delivery is ready to close.
+   */
+  const handleCloseDelivery = async (invoice: Invoice) => {
+    if (!canUploadEvidence || !invoice.hasDeliveryEvidence || invoice.deliveryStatus === 'delivered') return;
+    setClosingDeliveryId(invoice.id);
+    try {
+      const updatedInvoice = await apiService.closeInvoiceDelivery(invoice.id);
+      await persistInvoiceLocally(updatedInvoice);
+      dispatch(updateInvoiceSuccess(updatedInvoice));
+    } catch (closeError) {
+      alert(closeError instanceof Error ? closeError.message : 'No se pudo cerrar la entrega.');
+    } finally {
+      setClosingDeliveryId(null);
+    }
   };
 
   const handleAddItem = () => {
@@ -1041,7 +1066,7 @@ const InvoicesPage: React.FC = () => {
                       </Accordion.Item>
                     </Accordion>
 
-                    {canPayInvoices && (
+                    {(canPayInvoices || (!isDispatcher && canEditInvoices)) && (
                       <div className='invoice-action-grid d-flex'>
                         {invoice.status === 'pending' && (
                           <button className='btn btn-sm' onClick={() => openPaymentModal(invoice)}>
@@ -1050,12 +1075,12 @@ const InvoicesPage: React.FC = () => {
                             </svg>
                           </button>
                         )}
-                        <button className='btn btn-sm' onClick={() => handlePrintInvoice(invoice)}>
+                        {(canPayInvoices || !isDispatcher) && <button className='btn btn-sm' onClick={() => handlePrintInvoice(invoice)}>
                           <svg xmlns='http://www.w3.org/2000/svg' height='30px' viewBox='0 -960 960 960' width='30px' fill='#1f1f1f'>
                             <path d='M320-120q-33 0-56.5-23.5T240-200v-80h-80q-33 0-56.5-23.5T80-360v-160q0-51 35-85.5t85-34.5h560q51 0 85.5 34.5T880-520v160q0 33-23.5 56.5T800-280h-80v80q0 33-23.5 56.5T640-120H320ZM160-360h80q0-33 23.5-56.5T320-440h320q33 0 56.5 23.5T720-360h80v-160q0-17-11.5-28.5T760-560H200q-17 0-28.5 11.5T160-520v160Zm480-280v-120H320v120h-80v-120q0-33 23.5-56.5T320-840h320q33 0 56.5 23.5T720-760v120h-80Zm80 180q17 0 28.5-11.5T760-500q0-17-11.5-28.5T720-540q-17 0-28.5 11.5T680-500q0 17 11.5 28.5T720-460Zm-80 260v-160H320v160h320ZM160-560h640-640Z' />
                           </svg>
-                        </button>
-                        {invoice.status !== 'cancelled' && (
+                        </button>}
+                        {!isDispatcher && invoice.status !== 'cancelled' && (
                           <button className='btn btn-sm' onClick={() => void handleSendInvoiceEmail(invoice)} disabled={sendingEmailId === invoice.id}>
                             {sendingEmailId === invoice.id ? (
                               'Enviando...'
@@ -1087,6 +1112,16 @@ const InvoicesPage: React.FC = () => {
                     {canUploadEvidence && invoice.status !== 'cancelled' && (
                       <Button variant={invoice.hasDeliveryEvidence ? 'outline-success' : 'outline-primary'} className='w-100 mt-2' onClick={() => openEvidenceModal(invoice)}>
                         {invoice.hasDeliveryEvidence ? 'Ver / cambiar foto de entrega' : 'Adjuntar foto de entrega'}
+                      </Button>
+                    )}
+                    {isDispatcher && canUploadEvidence && invoice.hasDeliveryEvidence && invoice.deliveryStatus !== 'delivered' && (
+                      <Button
+                        variant='success'
+                        className='w-100 mt-2'
+                        onClick={() => void handleCloseDelivery(invoice)}
+                        disabled={!isOnline || closingDeliveryId === invoice.id}
+                      >
+                        {closingDeliveryId === invoice.id ? 'Cerrando entrega...' : 'Confirmar entrega y cerrar'}
                       </Button>
                     )}
                   </article>
@@ -1145,12 +1180,12 @@ const InvoicesPage: React.FC = () => {
                                   💳 Pagar
                                 </button>
                               )}
-                              {canPayInvoices && (
+                              {(canPayInvoices || !isDispatcher) && (
                                 <button className='btn btn-sm' onClick={() => handlePrintInvoice(invoice)}>
                                   🖨️ Imprimir
                                 </button>
                               )}
-                              {canPayInvoices && invoice.status !== 'cancelled' && (
+                              {!isDispatcher && canPayInvoices && invoice.status !== 'cancelled' && (
                                 <button className='btn btn-sm' onClick={() => void handleSendInvoiceEmail(invoice)} disabled={sendingEmailId === invoice.id}>
                                   {sendingEmailId === invoice.id ? 'Enviando...' : '✉️ Correo'}
                                 </button>
@@ -1172,6 +1207,15 @@ const InvoicesPage: React.FC = () => {
                               {canUploadEvidence && invoice.status !== 'cancelled' && (
                                 <button className='btn btn-sm btn-outline-primary' onClick={() => openEvidenceModal(invoice)}>
                                   {invoice.hasDeliveryEvidence ? '📷 Ver / cambiar' : '📷 Adjuntar foto'}
+                                </button>
+                              )}
+                              {isDispatcher && canUploadEvidence && invoice.hasDeliveryEvidence && invoice.deliveryStatus !== 'delivered' && (
+                                <button
+                                  className='btn btn-sm btn-success'
+                                  onClick={() => void handleCloseDelivery(invoice)}
+                                  disabled={!isOnline || closingDeliveryId === invoice.id}
+                                >
+                                  {closingDeliveryId === invoice.id ? 'Cerrando...' : 'Confirmar entrega'}
                                 </button>
                               )}
                             </div>
@@ -1474,7 +1518,11 @@ const InvoicesPage: React.FC = () => {
           <Modal.Title>Foto de entrega · {evidenceInvoice?.invoiceNumber || `#${evidenceInvoice?.id}`}</Modal.Title>
         </Modal.Header>
         <Modal.Body>
-          <p className='text-muted'>Puedes tomar una foto con la cámara o seleccionar una imagen del dispositivo. Se comprime antes de guardarse.</p>
+          <p className='text-muted'>
+            {isDispatcher && evidenceInvoice?.deliveryStatus === 'delivered'
+              ? 'La entrega ya fue cerrada; la evidencia está disponible solo para consulta.'
+              : 'Puedes tomar una foto con la cámara o seleccionar una imagen del dispositivo. Se comprime antes de guardarse.'}
+          </p>
           {evidenceError && <Alert variant='danger'>{evidenceError}</Alert>}
           {evidenceLoading && (
             <div className='text-center py-3'>
@@ -1490,7 +1538,7 @@ const InvoicesPage: React.FC = () => {
                 type='file'
                 accept='image/jpeg,image/png,image/webp'
                 capture='environment'
-                disabled={evidenceUploading || !isOnline}
+                disabled={evidenceUploading || !isOnline || (isDispatcher && evidenceInvoice?.deliveryStatus === 'delivered')}
                 onChange={event => {
                   const image = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
@@ -1504,7 +1552,7 @@ const InvoicesPage: React.FC = () => {
                 className='visually-hidden'
                 type='file'
                 accept='image/jpeg,image/png,image/webp'
-                disabled={evidenceUploading || !isOnline}
+                disabled={evidenceUploading || !isOnline || (isDispatcher && evidenceInvoice?.deliveryStatus === 'delivered')}
                 onChange={event => {
                   const image = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';

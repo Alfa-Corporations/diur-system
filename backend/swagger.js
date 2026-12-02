@@ -112,14 +112,52 @@ const options = {
                 },
                 Proforma: {
                     type: "object",
+                    required: ["id", "proformaNumber", "orderId", "visitId", "createdBy", "status", "total", "customerSnapshot", "itemsSnapshot"],
                     properties: {
                         id: { type: "integer", example: 8 },
                         proformaNumber: { type: "string", example: "PRE-2026-AB12CD34" },
                         orderId: { type: "integer", example: 41 },
-                        visitId: { type: "integer", example: 19 },
+                        visitId: { type: "integer", nullable: true, example: 19 },
+                        createdBy: { type: "integer", example: 4 },
                         status: { type: "string", enum: ["pending", "cancelled"], example: "pending" },
                         total: { type: "number", example: 250.5 },
+                        customerSnapshot: {
+                            type: "object",
+                            properties: {
+                                id: { type: "integer", nullable: true, example: 12 },
+                                name: { type: "string", example: "Cliente Ejemplo" },
+                                identificationNumber: { type: "string", nullable: true, example: "0991234567001" },
+                                phone: { type: "string", nullable: true, example: "0991234567" },
+                                deliveryAddress: { type: "string", nullable: true, example: "Av. Principal 123" },
+                                city: { type: "string", nullable: true, example: "Guayaquil" },
+                                province: { type: "string", nullable: true, example: "Guayas" }
+                            }
+                        },
+                        itemsSnapshot: {
+                            type: "array",
+                            items: {
+                                type: "object",
+                                properties: {
+                                    orderItemId: { type: "integer", example: 14 },
+                                    productId: { type: "integer", example: 24 },
+                                    productName: { type: "string", example: "Colchón ortopédico" },
+                                    partnumber: { type: "string", nullable: true, example: "COL-001" },
+                                    quantity: { type: "integer", example: 2 },
+                                    unitPrice: { type: "number", example: 125.25 },
+                                    total: { type: "number", example: 250.5 }
+                                }
+                            }
+                        },
                         createdAt: { type: "string", format: "date-time" }
+                    }
+                },
+                OrderProformaResponse: {
+                    type: "object",
+                    required: ["proforma", "order", "created"],
+                    properties: {
+                        proforma: { $ref: "#/components/schemas/Proforma" },
+                        order: { type: "object", properties: { id: { type: "integer", example: 41 }, status: { type: "string", example: "pendiente" } } },
+                        created: { type: "boolean", example: true }
                     }
                 },
                 LoginRequest: {
@@ -137,7 +175,7 @@ const options = {
                         username: { type: "string", example: "nuevo.usuario" },
                         email: { type: "string", format: "email", example: "nuevo@diur.com" },
                         password: { type: "string", example: "clave123" },
-                        role: { type: "string", enum: ["admin", "cashier", "warehouse", "delivery"], example: "cashier" }
+                        role: { type: "string", enum: ["admin", "caja", "despachador", "vendedor"], example: "caja" }
                     }
                 },
                 ProductRequest: {
@@ -240,7 +278,7 @@ const options = {
                 get: {
                     tags: ["Orders"],
                     summary: "Consultar órdenes",
-                    description: "Filtra órdenes por tipo, estado, cliente y rango inclusivo de fechas de creación. Los resultados se ordenan por fecha según sortOrder. Para el rol bodega se omiten importes, precios y prefactura.",
+                    description: "Filtra órdenes por tipo, estado, cliente y rango inclusivo de fechas de creación. Los resultados se ordenan por fecha según sortOrder. Para el rol despachador se omiten importes, precios y prefactura.",
                     security: [{ bearerAuth: [] }],
                     parameters: [
                         { name: "type", in: "query", schema: { type: "string", enum: ["compra", "venta", "venta al mayor"] } },
@@ -253,7 +291,7 @@ const options = {
                     ],
                     responses: {
                         200: {
-                            description: "Órdenes encontradas; respuesta operativa sin importes para bodega.",
+                            description: "Órdenes encontradas; respuesta operativa sin importes para despachador.",
                             content: { "application/json": { example: { orders: [{ id: 41, type: "venta", status: "parcial", deliveryDate: "2026-12-15", items: [{ productId: 24, quantityRequested: 2, quantityProcessed: 1 }] }] } } }
                         },
                         400: { description: "Fecha, cliente u ordenamiento inválidos." },
@@ -282,13 +320,33 @@ const options = {
                 get: {
                     tags: ["Orders"],
                     summary: "Consultar una orden",
-                    description: "Obtiene la orden y sus líneas. Para bodega, la respuesta excluye importes, precios y snapshot de prefactura.",
+                    description: "Obtiene la orden y sus líneas. Para despachador, la respuesta excluye importes, precios y snapshot de prefactura.",
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
                     responses: {
                         200: { description: "Orden encontrada.", content: { "application/json": { example: { order: { id: 41, type: "venta", status: "pendiente", items: [] } } } } },
                         401: { description: "Autenticación requerida." },
                         403: { description: "Requiere permiso leer_orden." },
+                        404: { description: "Orden no encontrada." }
+                    }
+                }
+            },
+            "/orders/{id}/proforma": {
+                post: {
+                    tags: ["Orders"],
+                    summary: "Generar prefactura de una orden",
+                    description: "Genera dentro de una transacción una prefactura informativa no tributaria con las cantidades pendientes de una orden de venta activa. El orderId único hace idempotentes los reintentos. Requiere permiso generar_prefactura (administradores pueden acceder). No envía mensajes automáticamente: el frontend prepara un enlace wa.me para que el usuario seleccione al contacto de fábrica.",
+                    security: [{ bearerAuth: [] }],
+                    parameters: [
+                        { name: "id", in: "path", required: true, description: "Identificador de la orden comercial.", schema: { type: "integer", minimum: 1 }, example: 41 },
+                        { name: "Authorization", in: "header", required: true, description: "Token JWT.", schema: { type: "string", example: "Bearer <token>" } }
+                    ],
+                    responses: {
+                        201: { description: "Prefactura creada.", content: { "application/json": { schema: { $ref: "#/components/schemas/OrderProformaResponse" }, example: { proforma: { id: 8, proformaNumber: "PRE-2026-AB12CD34", orderId: 41, visitId: null, createdBy: 4, status: "pending", total: 250.5, customerSnapshot: { id: 12, name: "Cliente Ejemplo", deliveryAddress: "Av. Principal 123", city: "Guayaquil", province: "Guayas" }, itemsSnapshot: [{ orderItemId: 14, productId: 24, productName: "Colchón ortopédico", quantity: 2, unitPrice: 125.25, total: 250.5 }] }, order: { id: 41, status: "pendiente" }, created: true } } } },
+                        200: { description: "Prefactura ya existente; no se crea un duplicado.", content: { "application/json": { schema: { $ref: "#/components/schemas/OrderProformaResponse" }, example: { proforma: { id: 8, proformaNumber: "PRE-2026-AB12CD34", orderId: 41 }, order: { id: 41 }, created: false } } } },
+                        400: { description: "Orden cancelada o de compra, líneas inválidas, cantidades ya entregadas o sin cantidades pendientes." },
+                        401: { description: "Autenticación requerida o token inválido." },
+                        403: { description: "Requiere permiso generar_prefactura." },
                         404: { description: "Orden no encontrada." }
                     }
                 }
@@ -489,7 +547,7 @@ const options = {
                 get: {
                     tags: ["Invoices"],
                     summary: "Listar facturas",
-                    description: "Lista facturas activas según los filtros. bodega puede consultar únicamente una proyección operativa sin importes, datos de pago ni identificación financiera; no puede consultar facturas canceladas.",
+                    description: "Lista facturas activas según los filtros. despachador puede consultar una proyección operativa sin importes ni datos de pago, salvo que tenga ambos permisos registrar_pago_factura y ver_totales.",
                     security: [{ bearerAuth: [] }],
                     parameters: [
                         { name: "status", in: "query", schema: { type: "string", enum: ["pending", "paid", "cancelled"] } },
@@ -499,16 +557,16 @@ const options = {
                         { name: "offset", in: "query", schema: { type: "integer", minimum: 0, default: 0 } }
                     ],
                     responses: {
-                        200: { description: "Listado paginado. Respuesta de bodega omite totales y precios.", content: { "application/json": { example: { invoices: [{ id: 51, invoiceNumber: "001-001-000051", customerName: "Cliente", status: "pending", deliveryStatus: "pending", items: [{ productId: 24, quantity: 2 }] }], totalCount: 1 } } } },
+                        200: { description: "Listado paginado. La respuesta operativa del despachador omite totales y precios si no tiene los permisos de cobro y visualización de importes.", content: { "application/json": { example: { invoices: [{ id: 51, invoiceNumber: "001-001-000051", customerName: "Cliente", status: "pending", deliveryStatus: "pending", items: [{ productId: 24, quantity: 2 }] }], totalCount: 1 } } } },
                         400: { description: "Filtro de cliente inválido." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Requiere permiso leer_factura, excepto bodega que tiene acceso operativo de solo lectura." }
+                        403: { description: "Requiere permiso leer_factura, excepto despachador que tiene acceso operativo de solo lectura." }
                     }
                 },
                 post: {
                     tags: ["Invoices"],
                     summary: "Crear factura",
-                    description: "Crea una factura con los permisos financieros correspondientes. El rol bodega no puede crear facturas.",
+                    description: "Crea una factura con los permisos financieros correspondientes. El rol despachador no puede crear facturas.",
                     security: [{ bearerAuth: [] }],
                     requestBody: {
                         required: true,
@@ -522,7 +580,7 @@ const options = {
                         201: { description: "Factura creada" },
                         400: { description: "Datos de factura inválidos." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Requiere permiso crear_factura; denegado para bodega." }
+                        403: { description: "Requiere permiso crear_factura; denegado para despachador." }
                     }
                 }
             },
@@ -533,7 +591,7 @@ const options = {
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
                     responses: {
-                        200: { description: "Factura encontrada; bodega recibe solo información operativa." },
+                        200: { description: "Factura encontrada; despachador recibe solo información operativa." },
                         401: { description: "Autenticación requerida." },
                         403: { description: "No autorizada o factura cancelada para un usuario no administrador." },
                         404: { description: "No encontrada." }
@@ -542,13 +600,84 @@ const options = {
                 delete: {
                     tags: ["Invoices"],
                     summary: "Cancelar factura",
-                    description: "Cancelación administrativa/financiera. El rol bodega no puede cancelar ni eliminar facturas.",
+                    description: "Cancelación administrativa/financiera. El rol despachador no puede cancelar ni eliminar facturas.",
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
                     responses: {
                         200: { description: "Factura cancelada." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Requiere permiso cancelar_factura; denegado para bodega." },
+                        403: { description: "Requiere permiso cancelar_factura; denegado para despachador." },
+                        404: { description: "Factura no encontrada." }
+                    }
+                }
+            },
+            "/invoices/{id}/delivery-evidence": {
+                post: {
+                    tags: ["Invoices"],
+                    summary: "Guardar fotografía de evidencia de entrega",
+                    description: "Guarda o reemplaza la foto de entrega de una factura. Acepta JPEG, PNG o WebP mediante multipart/form-data; el servidor almacena el archivo sin procesarlo. El despachador requiere cerrar_entrega_factura; otros usuarios requieren permisos operativos o actualizar_factura.",
+                    security: [{ bearerAuth: [] }],
+                    parameters: [
+                        { name: "id", in: "path", required: true, description: "ID de factura.", schema: { type: "integer", minimum: 1 } },
+                        { name: "Authorization", in: "header", required: true, description: "Token JWT.", schema: { type: "string", example: "Bearer <token>" } }
+                    ],
+                    requestBody: {
+                        required: true,
+                        content: {
+                            "multipart/form-data": {
+                                schema: { type: "object", required: ["image"], properties: { image: { type: "string", format: "binary", description: "Imagen JPEG, PNG o WebP, hasta 8 MB." } } }
+                            }
+                        }
+                    },
+                    responses: {
+                        200: { description: "Fotografía almacenada y factura operativa devuelta.", content: { "application/json": { example: { message: "Foto de entrega guardada.", invoice: { id: 51, invoiceNumber: "001-001-000051", deliveryStatus: "pending", hasDeliveryEvidence: true, items: [{ productId: 24, quantity: 2 }] } } } } },
+                        400: { description: "Archivo ausente, tipo inválido o factura no apta." },
+                        401: { description: "Autenticación requerida." },
+                        403: { description: "Sin permiso cerrar_entrega_factura o permiso operativo requerido." },
+                        404: { description: "Factura no encontrada." },
+                        413: { description: "La imagen supera el límite de 8 MB." },
+                        500: { description: "Error al almacenar la imagen." }
+                    }
+                },
+                get: {
+                    tags: ["Invoices"],
+                    summary: "Consultar fotografía de evidencia",
+                    description: "Devuelve los bytes de la fotografía de entrega guardada. Requiere el mismo permiso operativo que el endpoint de carga.",
+                    security: [{ bearerAuth: [] }],
+                    parameters: [
+                        { name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } },
+                        { name: "Authorization", in: "header", required: true, description: "Token JWT.", schema: { type: "string", example: "Bearer <token>" } }
+                    ],
+                    responses: {
+                        200: {
+                            description: "Imagen de entrega.",
+                            content: {
+                                "image/jpeg": { schema: { type: "string", format: "binary" } },
+                                "image/png": { schema: { type: "string", format: "binary" } },
+                                "image/webp": { schema: { type: "string", format: "binary" } }
+                            }
+                        },
+                        401: { description: "Autenticación requerida." },
+                        403: { description: "Permiso operativo requerido." },
+                        404: { description: "No existe una foto de entrega." }
+                    }
+                }
+            },
+            "/invoices/{id}/delivery-status": {
+                patch: {
+                    tags: ["Invoices"],
+                    summary: "Cerrar entrega de factura",
+                    description: "Marca la entrega como completada solamente si ya se guardó evidencia fotográfica. No cambia el estado tributario ni registra cobros. El despachador requiere cerrar_entrega_factura.",
+                    security: [{ bearerAuth: [] }],
+                    parameters: [
+                        { name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } },
+                        { name: "Authorization", in: "header", required: true, description: "Token JWT.", schema: { type: "string", example: "Bearer <token>" } }
+                    ],
+                    responses: {
+                        200: { description: "Entrega marcada como entregada; devuelve una proyección operativa.", content: { "application/json": { example: { message: "Entrega cerrada con evidencia fotográfica.", invoice: { id: 51, invoiceNumber: "001-001-000051", status: "pending", deliveryStatus: "delivered", hasDeliveryEvidence: true, items: [{ productId: 24, quantity: 2 }] } } } } },
+                        400: { description: "Falta la evidencia o la factura no permite cerrar entrega." },
+                        401: { description: "Autenticación requerida." },
+                        403: { description: "Permiso cerrar_entrega_factura u otro permiso operativo requerido." },
                         404: { description: "Factura no encontrada." }
                     }
                 }
@@ -557,9 +686,12 @@ const options = {
                 patch: {
                     tags: ["Invoices"],
                     summary: "Actualizar estado de factura",
-                    description: "Actualiza el estado y, si corresponde, los datos de cobro. Acción financiera denegada para bodega.",
+                    description: "Actualiza estado y datos de pago. El despachador solo puede cambiar el estado a paid, y requiere registrar_pago_factura y ver_totales; no puede cancelar ni realizar otras modificaciones administrativas.",
                     security: [{ bearerAuth: [] }],
-                    parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+                    parameters: [
+                        { name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } },
+                        { name: "Authorization", in: "header", required: true, description: "Token JWT.", schema: { type: "string", example: "Bearer <token>" } }
+                    ],
                     requestBody: {
                         required: true,
                         content: {
@@ -569,10 +701,10 @@ const options = {
                         }
                     },
                     responses: {
-                        200: { description: "Estado actualizado." },
+                        200: { description: "Estado actualizado.", content: { "application/json": { example: { message: "Estado de la factura actualizado correctamente", invoice: { id: 51, invoiceNumber: "001-001-000051", status: "paid", total: 250.5, paymentMethod: "cash", deliveryStatus: "pending" } } } } },
                         400: { description: "Estado o datos de cobro inválidos." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Requiere permiso actualizar_factura; denegado para bodega." }
+                        403: { description: "Requiere actualizar_factura o los permisos registrar_pago_factura y ver_totales; el despachador no puede cambiar otros estados." }
                     }
                 }
             },
@@ -580,7 +712,7 @@ const options = {
                 post: {
                     tags: ["Invoices"],
                     summary: "Enviar nota de venta por correo",
-                    description: "Envía al correo del cliente una nota de venta con formato inspirado en el SRI, sin validación electrónica. Acción denegada para bodega.",
+                    description: "Envía al correo del cliente una nota de venta con formato inspirado en el SRI, sin validación electrónica. Acción denegada para despachador.",
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
                     requestBody: {
@@ -600,7 +732,7 @@ const options = {
                         200: { description: "Correo enviado correctamente." },
                         400: { description: "Correo o factura inválidos." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Requiere permiso actualizar_factura; denegado para bodega." }
+                        403: { description: "Requiere permiso actualizar_factura; denegado para despachador." }
                     }
                 }
             },
@@ -608,13 +740,13 @@ const options = {
                 post: {
                     tags: ["Invoices"],
                     summary: "Cancelar factura",
-                    description: "Cancela una factura activa. Acción financiera denegada para bodega.",
+                    description: "Cancela una factura activa. Acción financiera denegada para despachador.",
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
                     responses: {
                         200: { description: "Factura cancelada." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Requiere permiso cancelar_factura; denegado para bodega." },
+                        403: { description: "Requiere permiso cancelar_factura; denegado para despachador." },
                         404: { description: "Factura no encontrada." }
                     }
                 }
@@ -623,14 +755,14 @@ const options = {
                 post: {
                     tags: ["Invoices"],
                     summary: "Crear cuenta por cobrar desde factura",
-                    description: "Crea la cuenta por cobrar asociada a una factura. Acción financiera denegada para bodega.",
+                    description: "Crea la cuenta por cobrar asociada a una factura. Acción financiera denegada para despachador.",
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
                     responses: {
                         200: { description: "Cuenta por cobrar creada.", content: { "application/json": { example: { message: "Cuenta por cobrar creada exitosamente", accountsReceivable: { id: 8, invoiceId: 51, customerId: 12, amount: 25.5 } } } } },
                         400: { description: "La factura no permite crear una cuenta por cobrar." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Requiere permiso actualizar_factura; denegado para bodega." }
+                        403: { description: "Requiere permiso actualizar_factura; denegado para despachador." }
                     }
                 }
             },
@@ -709,7 +841,7 @@ const options = {
                 get: {
                     tags: ["Invoices"],
                     summary: "Consultar cuentas por cobrar",
-                    description: "Endpoint financiero disponible para usuarios autorizados; el rol bodega recibe 403.",
+                    description: "Endpoint financiero disponible para usuarios autorizados; el rol despachador recibe 403.",
                     security: [{ bearerAuth: [] }],
                     parameters: [
                         { name: "status", in: "query", schema: { type: "string" } },
@@ -718,7 +850,7 @@ const options = {
                     responses: {
                         200: { description: "Cuentas por cobrar encontradas.", content: { "application/json": { example: { accounts: [{ id: 8, invoiceId: 51, customerId: 12, amount: 25.5, pendingAmount: 25.5, status: "pending" }] } } } },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Sin permiso financiero o rol bodega." }
+                        403: { description: "Sin permiso financiero o rol despachador." }
                     }
                 }
             },
@@ -726,13 +858,13 @@ const options = {
                 get: {
                     tags: ["Invoices"],
                     summary: "Consultar cuenta por cobrar",
-                    description: "Devuelve el detalle financiero de una cuenta. Prohibido para bodega.",
+                    description: "Devuelve el detalle financiero de una cuenta. Prohibido para despachador.",
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
                     responses: {
                         200: { description: "Cuenta encontrada.", content: { "application/json": { example: { account: { id: 8, invoiceId: 51, customerId: 12, amount: 25.5, pendingAmount: 25.5, status: "pending" } } } } },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Sin permiso financiero o rol bodega." },
+                        403: { description: "Sin permiso financiero o rol despachador." },
                         404: { description: "Cuenta no encontrada." }
                     }
                 }
@@ -741,7 +873,7 @@ const options = {
                 post: {
                     tags: ["Invoices"],
                     summary: "Registrar pago de cuenta por cobrar",
-                    description: "Registra un pago y actualiza el saldo dentro de los permisos financieros. Prohibido para bodega.",
+                    description: "Registra un pago y actualiza el saldo dentro de los permisos financieros. Prohibido para despachador.",
                     security: [{ bearerAuth: [] }],
                     parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
                     requestBody: {
@@ -752,7 +884,7 @@ const options = {
                         200: { description: "Pago registrado.", content: { "application/json": { example: { account: { id: 8, pendingAmount: 0, status: "paid" }, payment: { id: 23, amount: 25.5, paymentMethod: "transfer" } } } } },
                         400: { description: "Monto o datos de pago inválidos." },
                         401: { description: "Autenticación requerida." },
-                        403: { description: "Sin permiso financiero o rol bodega." },
+                        403: { description: "Sin permiso financiero o rol despachador." },
                         404: { description: "Cuenta no encontrada." }
                     }
                 }

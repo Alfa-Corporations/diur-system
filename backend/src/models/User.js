@@ -36,7 +36,7 @@ const User = db.define('User', {
     defaultValue: false,
   },
   role: {
-    type: DataTypes.ENUM('admin', 'caja', 'bodega', 'vendedor'),
+    type: DataTypes.ENUM('admin', 'caja', 'despachador', 'vendedor'),
     allowNull: false,
     defaultValue: 'caja',
   },

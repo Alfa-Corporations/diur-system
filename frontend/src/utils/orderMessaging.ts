@@ -1,4 +1,4 @@
-import type { Order } from '../../../shared/types';
+import type { Order, Proforma } from '../../../shared/types';
 
 /**
  * Builds a WhatsApp deep link from the saved customer and order data.
@@ -52,4 +52,51 @@ export const buildOrderWhatsAppMessage = (order: Order) => {
   ].filter(Boolean).join('\n');
 
   return { phone, whatsappPhone, address, message };
+};
+
+/**
+ * Prepares a factory-directed, non-tax proforma message and leaves recipient
+ * selection to the user when opening WhatsApp.
+ *
+ * @param order Saved order data with its creation date and delivery note.
+ * @param proforma Server-generated snapshot of pending quantities and prices.
+ * @returns Professional text and a wa.me link with no preset destination number.
+ */
+export const buildFactoryProformaWhatsAppMessage = (order: Order, proforma: Proforma) => {
+  const customer = proforma.customerSnapshot;
+  const addressParts = [customer.deliveryAddress]
+    .map(value => String(value || '').trim())
+    .filter(Boolean);
+  let addressSearch = addressParts.join(', ').toLocaleLowerCase();
+  [customer.city, customer.province].forEach(value => {
+    const part = String(value || '').trim();
+    if (part && !addressSearch.includes(part.toLocaleLowerCase())) {
+      addressParts.push(part);
+      addressSearch = addressParts.join(', ').toLocaleLowerCase();
+    }
+  });
+  const products = proforma.itemsSnapshot.map(item =>
+    `• ${item.productName} (${item.partnumber || `código ${item.productId}`}): ${item.quantity} × $${Number(item.unitPrice).toFixed(2)} = $${Number(item.total).toFixed(2)}`
+  );
+  const message = [
+    'SOLICITUD DE ENTREGA DIRECTA A FÁBRICA',
+    `Prefactura: ${proforma.proformaNumber}`,
+    `Orden: #${order.id}`,
+    `Cliente: ${customer.name}`,
+    customer.identificationNumber ? `Identificación: ${customer.identificationNumber}` : '',
+    `Entrega: ${addressParts.length ? addressParts.join(', ') : 'Dirección pendiente de confirmar'}`,
+    `Fecha del pedido: ${new Date(order.createdAt).toLocaleDateString('es-EC', { timeZone: 'America/Guayaquil' })}`,
+    '',
+    'Productos y cantidades pendientes:',
+    ...products,
+    `Total de prefactura: $${Number(proforma.total).toFixed(2)}`,
+    order.note ? `Observaciones: ${order.note}` : '',
+    '',
+    'Documento informativo no tributario. Favor coordinar la entrega directa al cliente.',
+  ].filter(Boolean).join('\n');
+
+  return {
+    message,
+    url: `https://wa.me/?text=${encodeURIComponent(message)}`,
+  };
 };

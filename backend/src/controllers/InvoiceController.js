@@ -3,6 +3,7 @@ const mailer = require('../utils/mailer');
 const fs = require('fs/promises');
 const path = require('path');
 const imageStorage = require('../utils/imageStorage');
+const PermissionService = require('../services/PermissionService');
 
 /**
  * Reduce la respuesta de factura a datos operativos para preparar entregas.
@@ -11,7 +12,7 @@ const imageStorage = require('../utils/imageStorage');
  * @param {object} invoice Factura consultada.
  * @returns {object} Proyección de solo lectura para despacho.
  */
-const toDispatchInvoice = invoice => {
+const toDispatchInvoice = (invoice, includePaymentData = false) => {
   const data = invoice.toJSON();
   return {
     id: data.id,
@@ -23,6 +24,14 @@ const toDispatchInvoice = invoice => {
     status: data.status,
     deliveryStatus: data.deliveryStatus,
     hasDeliveryEvidence: data.hasDeliveryEvidence,
+    ...(includePaymentData ? {
+      total: data.total,
+      paymentMethod: data.paymentMethod,
+      paymentReference: data.paymentReference,
+      amountReceived: data.amountReceived,
+      changeAmount: data.changeAmount,
+      paidAt: data.paidAt,
+    } : {}),
     items: (data.items || []).map(item => ({
       id: item.id,
       invoiceId: item.invoiceId,
@@ -157,7 +166,7 @@ class InvoiceController {
     try {
       const { id } = req.params;
       storedImage = await imageStorage.storeImage('invoices', id, req.file.buffer, req.file.mimetype);
-      const { invoice, previousFilename } = await InvoiceService.saveDeliveryEvidence(id, storedImage.filename);
+      const { invoice, previousFilename } = await InvoiceService.saveDeliveryEvidence(id, storedImage.filename, req.user.role);
       saved = true;
 
       if (previousFilename && !previousFilename.startsWith('data:image/')) {
@@ -165,7 +174,10 @@ class InvoiceController {
           console.error('Could not remove previous invoice delivery image:', error);
         });
       }
-      res.json({ message: 'Foto de entrega guardada.', invoice });
+      const responseInvoice = req.user.role === 'despachador'
+        ? toDispatchInvoice(invoice)
+        : invoice;
+      res.json({ message: 'Foto de entrega guardada.', invoice: responseInvoice });
     } catch (error) {
       if (storedImage && !saved) {
         await imageStorage.removeStoredImage('invoices', storedImage.filename).catch(cleanupError => {
@@ -256,7 +268,12 @@ class InvoiceController {
         return res.status(403).json({ message: 'Solo el administrador puede ver facturas eliminadas.' });
       }
 
-      res.json({ invoice: req.user.role === 'bodega' ? toDispatchInvoice(invoice) : invoice });
+      if (req.user.role === 'despachador') {
+        const includePaymentData = await PermissionService.userHasPermission(req.user.id, 'ver_totales')
+          && await PermissionService.userHasPermission(req.user.id, 'registrar_pago_factura');
+        return res.json({ invoice: toDispatchInvoice(invoice, includePaymentData) });
+      }
+      res.json({ invoice });
     } catch (error) {
       res.status(404).json({ message: error.message });
     }
@@ -281,7 +298,7 @@ class InvoiceController {
       }
 
       // Si no es admin, filtrar solo por sus propias facturas
-      if (req.user.role !== 'admin' && req.user.role !== 'bodega') {
+      if (req.user.role !== 'admin' && req.user.role !== 'despachador') {
         filters.userId = req.user.id;
       } else if (userId) {
         // Si es admin y se solicita específicamente un userId, usarlo
@@ -304,9 +321,12 @@ class InvoiceController {
         InvoiceService.getInvoices(filters, parseInt(limit, 10), parseInt(offset, 10)),
         InvoiceService.countInvoices(filters),
       ]);
-      const responseInvoices = req.user.role === 'bodega'
-        ? invoices.map(toDispatchInvoice)
-        : invoices;
+      let responseInvoices = invoices;
+      if (req.user.role === 'despachador') {
+        const includePaymentData = await PermissionService.userHasPermission(req.user.id, 'ver_totales')
+          && await PermissionService.userHasPermission(req.user.id, 'registrar_pago_factura');
+        responseInvoices = invoices.map(invoice => toDispatchInvoice(invoice, includePaymentData));
+      }
       res.json({ invoices: responseInvoices, totalCount });
     } catch (error) {
       res.status(500).json({ message: 'Internal server error' });
@@ -321,6 +341,9 @@ class InvoiceController {
     try {
       const { id } = req.params;
       const { status, paymentMethod, paymentReference, amountReceived, changeAmount } = req.body;
+      if (req.user.role === 'despachador' && status !== 'paid') {
+        return res.status(403).json({ message: 'El despachador solo puede registrar el cobro de una factura pendiente.' });
+      }
       const invoice = await InvoiceService.updateInvoiceStatus(id, status, {
         paymentMethod,
         paymentReference,
@@ -336,13 +359,39 @@ class InvoiceController {
           status,
         }));
       }
-
-      res.json({
+      const responseInvoice = req.user.role === 'despachador'
+        ? toDispatchInvoice(
+          invoice,
+          await PermissionService.userHasPermission(req.user.id, 'ver_totales')
+            && await PermissionService.userHasPermission(req.user.id, 'registrar_pago_factura')
+        )
+        : invoice;
+      return res.json({
         message: 'Estado de la factura actualizado correctamente',
-        invoice,
+        invoice: responseInvoice,
       });
     } catch (error) {
-      res.status(400).json({ message: error.message });
+      const status = error.message === 'Invoice not found' ? 404 : 400;
+      return res.status(status).json({ message: error.message });
+    }
+  }
+
+  /**
+   * Completes delivery only after the service confirms that photo evidence exists.
+   *
+   * @param {import('express').Request} req Invoice identifier and authorized user.
+   * @param {import('express').Response} res Updated operational invoice projection.
+   */
+  async closeInvoiceDelivery(req, res) {
+    try {
+      const invoice = await InvoiceService.closeInvoiceDelivery(req.params.id);
+      return res.json({
+        message: 'Entrega cerrada con evidencia fotográfica.',
+        invoice: req.user.role === 'despachador' ? toDispatchInvoice(invoice) : invoice,
+      });
+    } catch (error) {
+      const status = error.message === 'Invoice not found' ? 404 : 400;
+      return res.status(status).json({ message: error.message });
     }
   }
 

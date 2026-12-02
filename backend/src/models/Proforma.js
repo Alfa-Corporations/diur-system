@@ -26,7 +26,7 @@ const Proforma = db.define('Proforma', {
   },
   visitId: {
     type: DataTypes.INTEGER,
-    allowNull: false,
+    allowNull: true,
     references: { model: 'visits', key: 'id' },
   },
   createdBy: {

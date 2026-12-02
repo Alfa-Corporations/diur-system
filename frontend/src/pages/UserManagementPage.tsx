@@ -256,7 +256,7 @@ const UserManagementPage: React.FC = () => {
               <select value={formState.role} onChange={e => setFormState(prev => ({ ...prev, role: e.target.value as User['role'] }))} className='form-select'>
                 <option value='admin'>admin</option>
                 <option value='caja'>caja</option>
-                <option value='bodega'>bodega</option>
+                <option value='despachador'>despachador</option>
                 <option value='vendedor'>vendedor</option>
               </select>
             </div>

@@ -49,7 +49,7 @@ const PendingDeliveriesPage: React.FC = () => {
   const { user } = useAppSelector(state => state.auth);
   const isAdmin = user?.role === 'admin';
   const canDispatch = hasPermission('actualizar_orden') || hasPermission('gestionar_items_orden') || user?.role === 'admin';
-  const canCreateInvoice = user?.role !== 'bodega' && (hasPermission('crear_factura') || user?.role === 'admin');
+  const canCreateInvoice = user?.role !== 'despachador' && (hasPermission('crear_factura') || user?.role === 'admin');
   const [orders, setOrders] = useState<Order[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -301,8 +301,8 @@ const PendingDeliveriesPage: React.FC = () => {
 
       {!isOnline && <Alert variant='warning'>Modo sin conexión: puedes consultar los datos guardados, pero no despachar.</Alert>}
       {!canDispatch && <Alert variant='info'>Tu usuario puede consultar los pendientes, pero no tiene permiso para despachar.</Alert>}
-      {user?.role === 'bodega' && <Alert variant='info'>Bodega puede consultar los pendientes; la creación de facturas corresponde a caja o administración.</Alert>}
-      {canDispatch && !canCreateInvoice && user?.role !== 'bodega' && <Alert variant='info'>Para despachar productos desde este módulo también necesitas permiso para crear facturas.</Alert>}
+      {user?.role === 'despachador' && <Alert variant='info'>El despachador puede consultar órdenes, preparar la carga y registrar entregas con fotografía.</Alert>}
+      {canDispatch && !canCreateInvoice && user?.role !== 'despachador' && <Alert variant='info'>Para despachar productos desde este módulo también necesitas permiso para crear facturas.</Alert>}
       {canDispatch && canCreateInvoice && !isAdmin && <Alert variant='info'>Solo se muestran productos recibidos y cantidades cargadas. Solo un administrador puede modificar la cantidad.</Alert>}
       {error && <Alert variant='danger' dismissible onClose={() => setError(null)}>{error}</Alert>}
       {success && <Alert variant='success' dismissible onClose={() => setSuccess(null)}>{success}</Alert>}
@@ -480,7 +480,7 @@ const PendingDeliveriesPage: React.FC = () => {
                         <span>Estado de entrega: <Badge bg={delivery.item.dispatchStatus === 'en_local' ? 'success' : delivery.item.dispatchStatus === 'cargando' ? 'warning' : 'secondary'} text={delivery.item.dispatchStatus === 'cargando' ? 'dark' : undefined}>{delivery.item.dispatchStatus}</Badge></span>
                         <span>Fecha y hora: <strong>{new Date(delivery.order.createdAt).toLocaleString()}</strong></span>
                         <span>Fecha comprometida: <strong>{delivery.order.deliveryDate ? new Date(`${delivery.order.deliveryDate}T00:00:00`).toLocaleDateString() : 'Sin fecha'}</strong></span>
-                        {user?.role !== 'bodega' && <>
+                        {user?.role !== 'despachador' && <>
                           <span>Precio unitario: <strong>${Number(delivery.item.unitPrice || 0).toFixed(2)}</strong></span>
                           <span>Total de la orden: <strong>${Number(delivery.order.total || 0).toFixed(2)}</strong></span>
                         </>}

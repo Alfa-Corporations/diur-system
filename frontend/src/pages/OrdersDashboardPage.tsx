@@ -17,7 +17,7 @@ const OrdersDashboardPage: React.FC = () => {
   const dispatch = useAppDispatch();
   const { orders, loading, error } = useAppSelector((state: RootState) => state.orders);
   const { user } = useAppSelector(state => state.auth);
-  const canViewOrderTotals = user?.role !== 'bodega';
+  const canViewOrderTotals = user?.role !== 'despachador';
 
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [filterType, setFilterType] = useState<'all' | 'compra' | 'venta'>('all');

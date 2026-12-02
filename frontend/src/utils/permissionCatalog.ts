@@ -10,15 +10,15 @@ export type PermissionGroup = {
 export const roleLabels: Record<User['role'], string> = {
   admin: 'Administrador',
   caja: 'Caja',
-  bodega: 'Bodega',
+  despachador: 'Despachador',
   vendedor: 'Vendedor'
 };
 
 export const rolePermissionReferences: Record<User['role'], string[]> = {
   admin: [
     'gestionar_productos', 'crear_producto', 'leer_producto', 'actualizar_producto', 'eliminar_producto',
-    'crear_factura', 'leer_factura', 'actualizar_factura', 'cancelar_factura',
-    'crear_orden', 'leer_orden', 'actualizar_orden', 'cancelar_orden', 'gestionar_items_orden',
+    'crear_factura', 'leer_factura', 'actualizar_factura', 'cancelar_factura', 'cerrar_entrega_factura', 'registrar_pago_factura',
+    'crear_orden', 'generar_prefactura', 'leer_orden', 'actualizar_orden', 'cancelar_orden', 'gestionar_items_orden',
     'crear_usuario', 'leer_usuario', 'actualizar_usuario', 'eliminar_usuario', 'gestionar_usuarios', 'crud_users', 'gestionar_permisos',
     'ver_dashboard', 'ver_reportes', 'acceso_pos', 'acceso_administrativo',
     'crear_clientes', 'leer_clientes', 'actualizar_clientes', 'eliminar_clientes', 'gestionar_visitas', 'leer_visitas', 'ver_totales'
@@ -27,9 +27,9 @@ export const rolePermissionReferences: Record<User['role'], string[]> = {
     'leer_producto', 'leer_clientes', 'crear_factura', 'leer_factura', 'actualizar_factura',
     'acceso_pos', 'ver_totales', 'leer_orden'
   ],
-  bodega: [
-    'leer_producto', 'actualizar_producto', 'leer_orden', 'actualizar_orden', 'gestionar_items_orden',
-    'leer_clientes', 'leer_factura'
+  despachador: [
+    'leer_producto', 'leer_orden', 'actualizar_orden', 'gestionar_items_orden',
+    'leer_clientes', 'leer_factura', 'ver_totales', 'cerrar_entrega_factura', 'registrar_pago_factura'
   ],
   vendedor: [
     'leer_producto', 'crear_clientes', 'leer_clientes', 'actualizar_clientes',
@@ -41,7 +41,7 @@ export const rolePermissionReferences: Record<User['role'], string[]> = {
 const groupDefinitions: Record<string, Omit<PermissionGroup, 'permissions'>> = {
   products: { id: 'products', title: 'Productos e inventario', description: 'Consulta, edición e importación de productos.' },
   orders: { id: 'orders', title: 'Órdenes y despachos', description: 'Consulta y administración de pedidos y sus entregas.' },
-  invoices: { id: 'invoices', title: 'Facturas y cobros', description: 'Emisión, consulta y administración de facturas.' },
+  invoices: { id: 'invoices', title: 'Facturas y cobros', description: 'Emisión, consulta, entrega y administración de facturas.' },
   customers: { id: 'customers', title: 'Clientes', description: 'Consulta y mantenimiento de clientes.' },
   users: { id: 'users', title: 'Usuarios y permisos', description: 'Administración de cuentas y accesos.' },
   visits: { id: 'visits', title: 'Visitas a clientes', description: 'Registro, consulta de historial, ubicación GPS y cierre de visitas.' },
@@ -53,6 +53,7 @@ const groupDefinitions: Record<string, Omit<PermissionGroup, 'permissions'>> = {
 const groupByPermission = (name: string): string => {
   if (name.includes('producto') || name.includes('stock')) return 'products';
   if (name.includes('orden') || name.includes('pedido')) return 'orders';
+  if (name.includes('prefactura')) return 'orders';
   if (name.includes('factura') || name.includes('cobrar')) return 'invoices';
   if (name.includes('cliente')) return 'customers';
   if (name.includes('visita')) return 'visits';
@@ -86,8 +87,11 @@ export const permissionLabels: Record<string, string> = {
   crear_factura: 'Crear facturas',
   leer_factura: 'Ver facturas',
   actualizar_factura: 'Actualizar facturas y cobros',
+  cerrar_entrega_factura: 'Cerrar entrega de factura con evidencia fotográfica',
+  registrar_pago_factura: 'Registrar el cobro de facturas en entrega',
   cancelar_factura: 'Cancelar facturas',
   crear_orden: 'Crear órdenes',
+  generar_prefactura: 'Generar prefacturas y preparar pedidos para fábrica por WhatsApp',
   leer_orden: 'Ver órdenes y pendientes',
   actualizar_orden: 'Despachar y actualizar órdenes',
   cancelar_orden: 'Cancelar órdenes',

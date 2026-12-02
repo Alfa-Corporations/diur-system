@@ -7,7 +7,17 @@ const OrderController = require('../controllers/OrderController');
 const PermissionController = require('../controllers/PermissionController');
 const SupplierController = require('../controllers/SupplierController');
 const SyncService = require('../services/SyncService');
-const { authenticate, authorize, authorizeInvoiceRead, authorizeInvoiceFinanceRead, authorizeInvoiceMutation, requirePasswordChange, limitLoginAttempts } = require('../middlewares/auth.middleware');
+const {
+  authenticate,
+  authorize,
+  authorizeInvoiceRead,
+  authorizeInvoiceFinanceRead,
+  authorizeInvoiceMutation,
+  authorizeInvoicePayment,
+  authorizeInvoiceDeliveryClose,
+  requirePasswordChange,
+  limitLoginAttempts,
+} = require('../middlewares/auth.middleware');
 const { validateProductData, validateInvoiceData } = require('../middlewares/validation.middleware');
 const CustomerController = require('../controllers/CustomerController');
 const VisitController = require('../controllers/VisitController');
@@ -72,9 +82,10 @@ router.delete('/products/:id', authorize('eliminar_producto', 'gestionar_product
 router.post('/invoices', authorizeInvoiceMutation('crear_factura'), InvoiceController.createInvoice);
 router.get('/invoices', authorizeInvoiceRead, InvoiceController.getInvoices);
 router.get('/invoices/:id', authorizeInvoiceRead, InvoiceController.getInvoice);
-router.post('/invoices/:id/delivery-evidence', authorize('actualizar_factura', 'gestionar_items_orden', 'actualizar_orden'), imageUpload, InvoiceController.uploadDeliveryEvidence);
-router.get('/invoices/:id/delivery-evidence', authorize('actualizar_factura', 'gestionar_items_orden', 'actualizar_orden'), InvoiceController.getDeliveryEvidence);
-router.patch('/invoices/:id/status', authorizeInvoiceMutation('actualizar_factura'), InvoiceController.updateInvoiceStatus);
+router.post('/invoices/:id/delivery-evidence', authorizeInvoiceDeliveryClose, imageUpload, InvoiceController.uploadDeliveryEvidence);
+router.get('/invoices/:id/delivery-evidence', authorizeInvoiceDeliveryClose, InvoiceController.getDeliveryEvidence);
+router.patch('/invoices/:id/delivery-status', authorizeInvoiceDeliveryClose, InvoiceController.closeInvoiceDelivery);
+router.patch('/invoices/:id/status', authorizeInvoicePayment, InvoiceController.updateInvoiceStatus);
 router.delete('/invoices/:id', authorizeInvoiceMutation('cancelar_factura'), InvoiceController.cancelInvoice);
 router.post('/invoices/:id/send-email', authorizeInvoiceMutation('actualizar_factura'), InvoiceController.sendInvoiceEmail);
 router.post('/invoices/:id/cancel', authorizeInvoiceMutation('cancelar_factura'), InvoiceController.cancelInvoice);
@@ -92,6 +103,7 @@ router.get('/orders', authorize('leer_orden'), OrderController.getOrders);
 router.patch('/orders/:orderId/items/:productId/status', authorize('actualizar_orden', 'gestionar_items_orden'), OrderController.updateOrderItemStatus);
 router.patch('/orders/:orderId/items/:orderItemId/dispatch-load', authorize('actualizar_orden', 'gestionar_items_orden'), OrderController.updateDispatchLoad);
 router.patch('/orders/:orderId/items/:orderItemId/dispatch-arrival', authorize('actualizar_orden', 'gestionar_items_orden'), OrderController.markDispatchArrived);
+router.post('/orders/:id/proforma', authorize('generar_prefactura'), OrderController.createOrderProforma);
 router.put('/orders/:id/status', authorize('cancelar_orden'), OrderController.cancelOrder);
 router.get('/orders/:id', authorize('leer_orden'), OrderController.getOrder);
 

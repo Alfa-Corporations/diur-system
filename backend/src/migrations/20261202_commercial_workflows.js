@@ -42,7 +42,7 @@ module.exports = async db => {
         },
         visitId: {
           type: DataTypes.INTEGER,
-          allowNull: false,
+          allowNull: true,
           references: { model: 'visits', key: 'id' },
           onUpdate: 'CASCADE',
           onDelete: 'RESTRICT',
@@ -65,6 +65,20 @@ module.exports = async db => {
         createdAt: { type: DataTypes.DATE, allowNull: false },
         updatedAt: { type: DataTypes.DATE, allowNull: false },
       }, { transaction });
+    }
+
+    const refreshedTables = await queryInterface.showAllTables({ transaction });
+    if (refreshedTables.some(table => String(table).toLowerCase() === 'proformas')) {
+      const proformaColumns = await queryInterface.describeTable('proformas', { transaction });
+      if (proformaColumns.visitId && proformaColumns.visitId.allowNull === false) {
+        await queryInterface.changeColumn('proformas', 'visitId', {
+          type: DataTypes.INTEGER,
+          allowNull: true,
+          references: { model: 'visits', key: 'id' },
+          onUpdate: 'CASCADE',
+          onDelete: 'RESTRICT',
+        }, { transaction });
+      }
     }
   });
 };
