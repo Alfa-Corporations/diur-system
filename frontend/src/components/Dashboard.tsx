@@ -38,6 +38,7 @@ const Dashboard: React.FC = () => {
     { label: 'Ordenes', path: '/orders/sale', icon: '📤', helper: 'Consultar y gestionar órdenes', permissions: ['leer_orden'] },
     { label: 'Despachos pendientes', path: '/orders/dispatch', icon: '🚚', helper: 'Pendientes por cliente y orden', permissions: ['leer_orden'] },
     { label: 'Productos por entregar', path: '/orders/pending-products', icon: '📦', helper: 'Facturar productos recibidos y registrar su entrega', permissions: ['gestionar_items_orden', 'actualizar_orden'], requiresAll: ['leer_orden', 'leer_clientes', 'crear_factura'] },
+    { label: 'Facturar pendientes', path: '/orders/pending-delivery-invoices', icon: '🧾', helper: 'Crear comprobantes para productos aún pendientes y compartir por WhatsApp', permissions: ['facturar_productos_pendientes'] },
     { label: 'Preparación de despachos', path: '/orders/dispatch-center', icon: '🚛', helper: 'Cargar bodega y registrar llegada al local', permissions: ['gestionar_items_orden', 'actualizar_orden'], requiresAll: ['leer_orden'] },
     //{ label: 'Compras', path: '/orders/purchase', icon: '📥', helper: 'Órdenes de compra y recepción', permissions: ['leer_orden'] },
     { label: 'Dashboard de pedidos', path: '/orders/dashboard', icon: '📊', helper: 'Vista global de órdenes', permissions: ['leer_orden'] },

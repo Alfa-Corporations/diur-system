@@ -3,6 +3,7 @@ const express = require('express');
 const AuthController = require('../controllers/AuthController');
 const ProductController = require('../controllers/ProductController');
 const InvoiceController = require('../controllers/InvoiceController');
+const PendingDeliveryInvoiceController = require('../controllers/PendingDeliveryInvoiceController');
 const OrderController = require('../controllers/OrderController');
 const PermissionController = require('../controllers/PermissionController');
 const SupplierController = require('../controllers/SupplierController');
@@ -79,6 +80,8 @@ router.patch('/products/:id/stock', authorize('actualizar_producto', 'gestionar_
 router.delete('/products/:id', authorize('eliminar_producto', 'gestionar_productos'), ProductController.deleteProduct);
 
 // Rutas de facturas
+router.get('/orders/pending-delivery-products', authorize('facturar_productos_pendientes'), PendingDeliveryInvoiceController.list);
+router.post('/invoices/pending-delivery', authorize('facturar_productos_pendientes'), PendingDeliveryInvoiceController.create);
 router.post('/invoices', authorizeInvoiceMutation('crear_factura'), InvoiceController.createInvoice);
 router.get('/invoices', authorizeInvoiceRead, InvoiceController.getInvoices);
 router.get('/invoices/:id', authorizeInvoiceRead, InvoiceController.getInvoice);

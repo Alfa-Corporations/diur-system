@@ -119,6 +119,7 @@ export interface Invoice {
   customerIdentification?: string;
   customerAddress?: string;
   deliveryStatus?: 'pending' | 'delivered';
+  pendingOrderDelivery?: boolean;
   deliveryEvidence?: string;
   hasDeliveryEvidence?: boolean;
   emailSentAt?: string;
@@ -182,6 +183,35 @@ export interface Proforma {
   }>;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PendingDeliveryProduct {
+  orderId: number;
+  orderType: Order['type'];
+  orderStatus: Order['status'];
+  orderCreatedAt: string;
+  deliveryDate: string | null;
+  customerId: number;
+  customerName: string;
+  customerIdentification: string | null;
+  customerPhone: string | null;
+  customerEmail: string | null;
+  customerAddress: string | null;
+  customerCity: string | null;
+  customerProvince: string | null;
+  orderNote: string | null;
+  item: {
+    id: number;
+    productId: number;
+    productName: string;
+    partnumber: string | null;
+    quantityRequested: number;
+    quantityProcessed: number;
+    reservedForDelivery: number;
+    remaining: number;
+    unitPrice: number;
+    dispatchStatus: string;
+  };
 }
 
 // Item de pedido

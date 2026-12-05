@@ -27,6 +27,7 @@ import SalesOrdersPage from './pages/SalesOrdersPage';
 import LocalSalesOrdersPage from './pages/LocalSalesOrdersPage';
 import PendingDeliveriesPage from './pages/PendingDeliveriesPage';
 import PendingProductsPage from './pages/PendingProductsPage';
+import PendingDeliveryInvoicesPage from './pages/PendingDeliveryInvoicesPage';
 import OrderDispatchPage from './pages/OrderDispatchPage';
 import FileImporter from './components/FileImporter';
 import CustomerManager from './pages/CustomerManager';
@@ -224,6 +225,7 @@ const AppContent: React.FC = () => {
             <Route path='/orders/dashboard' element={permissionRoute(['leer_orden'], <OrdersDashboardPage />)} />
             <Route path='/orders/dispatch' element={permissionRoute(['leer_orden'], <PendingDeliveriesPage />)} />
             <Route path='/orders/pending-products' element={permissionRouteWithRequirements(['leer_orden', 'leer_clientes', 'crear_factura'], ['gestionar_items_orden', 'actualizar_orden'], <PendingProductsPage />)} />
+            <Route path='/orders/pending-delivery-invoices' element={permissionRoute(['facturar_productos_pendientes'], <PendingDeliveryInvoicesPage />)} />
             <Route path='/orders/dispatch-center' element={permissionRouteWithRequirements(['leer_orden'], ['gestionar_items_orden', 'actualizar_orden'], <OrderDispatchPage />)} />
             <Route path='/orders/purchase' element={permissionRoute(['leer_orden'], <PurchaseOrdersPage />)} />
             <Route path='/orders/sale' element={permissionRoute(['leer_orden', 'crear_orden'], <SalesOrdersPage />)} />

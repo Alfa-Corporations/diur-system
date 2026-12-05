@@ -121,6 +121,11 @@ const Invoice = db.define('Invoice', {
     allowNull: false,
     defaultValue: 'pending',
   },
+  pendingOrderDelivery: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  },
   emailSentAt: {
     type: DataTypes.DATE,
     allowNull: true,

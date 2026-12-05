@@ -1,7 +1,10 @@
 const InvoiceRepository = require('../repositories/InvoiceRepository');
+const OrderRepository = require('../repositories/OrderRepository');
 const ProductService = require('./ProductService');
 const OrderService = require('./OrderService');
-const { Customer, Invoice, Order, OrderItem, AccountsReceivable, AccountsReceivablePayment } = require('../models');
+const { Customer, Invoice, InvoiceItem, Order, OrderItem, Product, AccountsReceivable, AccountsReceivablePayment } = require('../models');
+const db = require('../utils/database');
+const { Op } = require('sequelize');
 const { v4: uuidv4 } = require('uuid');
 
 /**
@@ -10,6 +13,206 @@ const { v4: uuidv4 } = require('uuid');
  * Incluye creación, cálculo de totales y validaciones de stock.
  */
 class InvoiceService {
+  /**
+   * Lists all unfulfilled order quantities after subtracting quantities already
+   * reserved by a pending direct-delivery invoice.
+   *
+   * @returns {Promise<Array<object>>} Pending order lines with customer and delay data.
+   */
+  async getPendingDeliveryProducts() {
+    const orders = await OrderRepository.findAll();
+    const orderItemIds = orders.flatMap(order => (order.items || []).map(item => item.id));
+    const reservedRows = orderItemIds.length
+      ? await InvoiceItem.findAll({
+        attributes: ['orderItemId', 'quantity'],
+        where: { orderItemId: { [Op.in]: orderItemIds } },
+        include: [{
+          model: Invoice,
+          as: 'invoice',
+          attributes: [],
+          required: true,
+          where: {
+            pendingOrderDelivery: true,
+            deliveryStatus: 'pending',
+            status: { [Op.ne]: 'cancelled' },
+          },
+        }],
+      })
+      : [];
+    const reservedByOrderItem = new Map();
+    reservedRows.forEach(row => {
+      const id = Number(row.orderItemId);
+      reservedByOrderItem.set(id, (reservedByOrderItem.get(id) || 0) + Number(row.quantity));
+    });
+
+    return orders
+      .filter(order => order.type !== 'compra' && order.status !== 'cancelado')
+      .flatMap(order => (order.items || []).map(item => {
+        const remaining = Math.max(
+          0,
+          Number(item.quantityRequested) - Number(item.quantityProcessed) - (reservedByOrderItem.get(Number(item.id)) || 0),
+        );
+        if (remaining === 0) return null;
+        return {
+          orderId: order.id,
+          orderType: order.type,
+          orderStatus: order.status,
+          orderCreatedAt: order.createdAt,
+          deliveryDate: order.deliveryDate,
+          customerId: order.customerId,
+          customerName: order.customer?.name || order.customerName || '',
+          customerIdentification: order.customer?.identificationNumber || null,
+          customerPhone: order.customer?.phone || null,
+          customerEmail: order.customer?.email || null,
+          customerAddress: order.customerAddress || order.customer?.address || null,
+          customerCity: order.customer?.city || null,
+          customerProvince: order.customer?.province || null,
+          orderNote: order.note || null,
+          item: {
+            id: item.id,
+            productId: item.productId,
+            productName: item.product?.name || `Producto #${item.productId}`,
+            partnumber: item.product?.partnumber || null,
+            quantityRequested: Number(item.quantityRequested),
+            quantityProcessed: Number(item.quantityProcessed),
+            reservedForDelivery: reservedByOrderItem.get(Number(item.id)) || 0,
+            remaining,
+            unitPrice: Number(item.unitPrice || item.product?.price || 0),
+            dispatchStatus: item.dispatchStatus,
+          },
+        };
+      }))
+      .filter(Boolean);
+  }
+
+  /**
+   * Creates one invoice for pending lines of a single customer. Quantities are
+   * reserved transactionally and remain unprocessed until delivery evidence is
+   * confirmed, preventing duplicate invoices without marking goods delivered.
+   *
+   * @param {number} userId Authenticated user creating the invoice.
+   * @param {number} customerId Customer shared by every selected order line.
+   * @param {Array<{orderItemId:number, quantity:number}>} requestedItems Selected order lines.
+   * @returns {Promise<object>} Created invoice with receipt number and items.
+   */
+  async createPendingDeliveryInvoice(userId, customerId, requestedItems) {
+    if (!Array.isArray(requestedItems) || requestedItems.length === 0 || requestedItems.length > 100) {
+      throw new Error('Selecciona entre 1 y 100 productos pendientes');
+    }
+    if (!Number.isSafeInteger(Number(customerId)) || Number(customerId) <= 0) {
+      throw new Error('El cliente de la factura no es válido');
+    }
+
+    const normalizedItems = requestedItems.map(item => ({
+      orderItemId: Number(item.orderItemId),
+      quantity: Number(item.quantity),
+    }));
+    if (normalizedItems.some(item =>
+      !Number.isSafeInteger(item.orderItemId) || item.orderItemId <= 0
+      || !Number.isSafeInteger(item.quantity) || item.quantity <= 0
+    )) {
+      throw new Error('Cada producto debe tener una orden válida y una cantidad entera mayor a cero');
+    }
+    if (new Set(normalizedItems.map(item => item.orderItemId)).size !== normalizedItems.length) {
+      throw new Error('No repitas un mismo producto de orden en la factura');
+    }
+
+    const invoiceId = await db.transaction(async transaction => {
+      const orderItems = [];
+      for (const requested of normalizedItems) {
+        const orderItem = await OrderItem.findByPk(requested.orderItemId, {
+          include: [
+            { model: Order, as: 'order', include: [{ model: Customer, as: 'customer' }] },
+            { model: Product, as: 'product' },
+          ],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!orderItem || !orderItem.order || !orderItem.product) {
+          throw new Error(`No se encontró el producto de orden ${requested.orderItemId}`);
+        }
+        const order = orderItem.order;
+        if (!order.customerId || Number(order.customerId) !== Number(customerId)) {
+          throw new Error('Todos los productos seleccionados deben pertenecer al mismo cliente');
+        }
+        if (order.type === 'compra' || order.status === 'cancelado') {
+          throw new Error(`La orden ${order.id} no está disponible para facturar`);
+        }
+        orderItems.push({ ...requested, orderItem, order });
+      }
+
+      const reservations = await InvoiceItem.findAll({
+        attributes: ['orderItemId', 'quantity'],
+        where: { orderItemId: { [Op.in]: normalizedItems.map(item => item.orderItemId) } },
+        include: [{
+          model: Invoice,
+          as: 'invoice',
+          attributes: [],
+          required: true,
+          where: {
+            pendingOrderDelivery: true,
+            deliveryStatus: 'pending',
+            status: { [Op.ne]: 'cancelled' },
+          },
+        }],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const reservedById = new Map();
+      reservations.forEach(row => {
+        const id = Number(row.orderItemId);
+        reservedById.set(id, (reservedById.get(id) || 0) + Number(row.quantity));
+      });
+
+      const customer = await Customer.findByPk(customerId, { transaction, lock: transaction.LOCK.SHARE });
+      if (!customer) throw new Error('Cliente no encontrado');
+      const invoiceItems = orderItems.map(({ orderItem, quantity }) => {
+        const available = Number(orderItem.quantityRequested)
+          - Number(orderItem.quantityProcessed)
+          - (reservedById.get(Number(orderItem.id)) || 0);
+        if (quantity > available) {
+          throw new Error(`La cantidad seleccionada para ${orderItem.product.name} supera las ${Math.max(available, 0)} unidades pendientes sin facturar`);
+        }
+        const price = Number(orderItem.unitPrice || orderItem.product.price || 0);
+        return {
+          productId: orderItem.productId,
+          orderItemId: orderItem.id,
+          quantity,
+          price,
+          total: quantity * price,
+        };
+      });
+      const invoiceNumber = `INV-${Date.now()}-${uuidv4().slice(0, 8).toUpperCase()}`;
+      const externalNumber = `DIR-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${uuidv4().slice(0, 8).toUpperCase()}`;
+      const total = invoiceItems.reduce((sum, item) => sum + item.total, 0);
+      const invoice = await Invoice.create({
+        invoiceNumber,
+        invoiceNumberExternal: externalNumber,
+        userId,
+        customerId: customer.id,
+        documentType: 'sales_note',
+        sriStatus: 'not_applicable',
+        total,
+        status: 'pending',
+        customerName: customer.name,
+        customerEmail: customer.email,
+        customerPhone: customer.phone,
+        customerIdentificationType: customer.identificationType || 'none',
+        customerIdentification: customer.identificationNumber,
+        customerAddress: orderItems.find(item => item.order.customerAddress)?.order.customerAddress || customer.address,
+        deliveryStatus: 'pending',
+        pendingOrderDelivery: true,
+      }, { transaction });
+      await InvoiceItem.bulkCreate(
+        invoiceItems.map(item => ({ ...item, invoiceId: invoice.id })),
+        { transaction },
+      );
+      return invoice.id;
+    });
+
+    return this.getInvoiceById(invoiceId);
+  }
+
   async saveDeliveryEvidence(id, filename, userRole) {
     const invoice = await Invoice.findByPk(id);
     if (!invoice) throw new Error('Factura no encontrada.');
@@ -309,12 +512,63 @@ class InvoiceService {
    * @returns {Promise<Object>} Factura con deliveryStatus delivered.
    */
   async closeInvoiceDelivery(id) {
-    const invoice = await this.getInvoiceById(id);
-    if (invoice.status === 'cancelled') throw new Error('No se puede cerrar la entrega de una factura cancelada.');
-    if (!invoice.hasDeliveryEvidence || !invoice.deliveryEvidence) {
-      throw new Error('Adjunta primero la foto de entrega para cerrar la factura.');
-    }
-    return InvoiceRepository.update(id, { deliveryStatus: 'delivered' });
+    await db.transaction(async transaction => {
+      const invoice = await Invoice.findByPk(id, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!invoice) throw new Error('Invoice not found');
+      if (invoice.status === 'cancelled') throw new Error('No se puede cerrar la entrega de una factura cancelada.');
+      if (!invoice.hasDeliveryEvidence || !invoice.deliveryEvidence) {
+        throw new Error('Adjunta primero la foto de entrega para cerrar la factura.');
+      }
+      if (invoice.deliveryStatus === 'delivered') return;
+
+      if (invoice.pendingOrderDelivery) {
+        const invoiceItems = await InvoiceItem.findAll({
+          where: { invoiceId: invoice.id },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        const affectedOrderIds = new Set();
+        for (const invoiceItem of invoiceItems) {
+          if (!invoiceItem.orderItemId) continue;
+          const orderItem = await OrderItem.findByPk(invoiceItem.orderItemId, {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
+          if (!orderItem) throw new Error(`No se encontró el producto de orden ${invoiceItem.orderItemId}`);
+          const requested = Number(orderItem.quantityRequested);
+          const nextProcessed = Number(orderItem.quantityProcessed) + Number(invoiceItem.quantity);
+          if (nextProcessed > requested) {
+            throw new Error(`La entrega supera la cantidad pendiente del producto de orden ${orderItem.id}`);
+          }
+          const remaining = requested - nextProcessed;
+          const loaded = Math.min(Number(orderItem.quantityLoaded || 0), remaining);
+          const completed = remaining === 0;
+          await orderItem.update({
+            quantityProcessed: nextProcessed,
+            quantityLoaded: loaded,
+            status: completed ? 'facturado' : 'en_transito',
+            dispatchStatus: completed ? 'entregado' : loaded > 0 ? 'en_local' : 'pendiente',
+          }, { transaction });
+          affectedOrderIds.add(Number(orderItem.orderId));
+        }
+        for (const orderId of affectedOrderIds) {
+          const order = await Order.findByPk(orderId, { transaction, lock: transaction.LOCK.UPDATE });
+          if (!order || order.status === 'cancelado') continue;
+          const orderItems = await OrderItem.findAll({ where: { orderId }, transaction });
+          const allCompleted = orderItems.length > 0
+            && orderItems.every(item => Number(item.quantityProcessed) >= Number(item.quantityRequested));
+          const anyProcessed = orderItems.some(item => Number(item.quantityProcessed) > 0);
+          const status = allCompleted ? 'completado' : anyProcessed ? 'parcial' : 'pendiente';
+          if (order.status !== status) await order.update({ status }, { transaction });
+        }
+      }
+
+      await invoice.update({ deliveryStatus: 'delivered' }, { transaction });
+    });
+    return this.getInvoiceById(id);
   }
 
   async markInvoiceEmailSent(id, email) {

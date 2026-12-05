@@ -12,6 +12,7 @@ module.exports = [
   { name: 'cancelar_factura', description: 'Cancelar facturas' },
   { name: 'crear_orden', description: 'Crear órdenes' },
   { name: 'generar_prefactura', description: 'Generar prefacturas y preparar pedidos para fábrica por WhatsApp' },
+  { name: 'facturar_productos_pendientes', description: 'Consultar productos pendientes, generar sus facturas y compartirlas por WhatsApp' },
   { name: 'leer_orden', description: 'Ver órdenes y pendientes de entrega' },
   { name: 'actualizar_orden', description: 'Despachar y actualizar órdenes' },
   { name: 'cancelar_orden', description: 'Cancelar órdenes' },

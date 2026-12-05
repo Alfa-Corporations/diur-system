@@ -1,4 +1,4 @@
-import type { Order, Proforma } from '../../../shared/types';
+import type { Invoice, Order, Proforma } from '../../../shared/types';
 
 /**
  * Builds a WhatsApp deep link from the saved customer and order data.
@@ -93,6 +93,43 @@ export const buildFactoryProformaWhatsAppMessage = (order: Order, proforma: Prof
     order.note ? `Observaciones: ${order.note}` : '',
     '',
     'Documento informativo no tributario. Favor coordinar la entrega directa al cliente.',
+  ].filter(Boolean).join('\n');
+
+  return {
+    message,
+    url: `https://wa.me/?text=${encodeURIComponent(message)}`,
+  };
+};
+
+/**
+ * Builds a WhatsApp message containing the invoice receipt and products while
+ * leaving contact selection to the operator in WhatsApp.
+ *
+ * @param invoice Newly created invoice and its product lines.
+ * @param orderIds Distinct customer order IDs represented by the invoice.
+ * @returns Invoice text and a recipient-free WhatsApp deep link.
+ */
+export const buildPendingDeliveryInvoiceWhatsAppMessage = (invoice: Invoice, orderIds: number[]) => {
+  const productLines = (invoice.items || []).map(item => {
+    const quantity = Number(item.quantity);
+    const price = Number(item.price);
+    return `• ${item.product?.name || `Producto #${item.productId}`} — ${quantity} × $${price.toFixed(2)} = $${Number(item.total).toFixed(2)}`;
+  });
+  const message = [
+    'COMPROBANTE DE VENTA · ENTREGA PENDIENTE',
+    `Comprobante: ${invoice.invoiceNumber || `#${invoice.id}`}`,
+    invoice.invoiceNumberExternal ? `Referencia: ${invoice.invoiceNumberExternal}` : '',
+    `Cliente: ${invoice.customerName || 'Cliente'}`,
+    invoice.customerIdentification ? `Identificación: ${invoice.customerIdentification}` : '',
+    `Órdenes: ${orderIds.map(id => `#${id}`).join(', ')}`,
+    invoice.customerAddress ? `Dirección: ${invoice.customerAddress}` : '',
+    '',
+    'Productos:',
+    ...productLines,
+    `Total: $${Number(invoice.total).toFixed(2)}`,
+    `Fecha: ${new Date(invoice.createdAt).toLocaleDateString('es-EC', { timeZone: 'America/Guayaquil' })}`,
+    '',
+    'La entrega todavía está pendiente de confirmación. Este mensaje prepara la información del comprobante; no adjunta un archivo ni se envía hasta que confirmes el contacto en WhatsApp.',
   ].filter(Boolean).join('\n');
 
   return {

@@ -31,6 +31,7 @@ require('./migrations/20261202_dispatcher_role')(db)
     .then(async () => {
         console.log('Database synchronized');
         await require('./migrations/20261202_commercial_workflows')(db);
+        await require('./migrations/20261205_pending_delivery_invoices')(db);
         if (process.env.NODE_ENV === 'production') {
             await db.query('ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "mustChangePassword" BOOLEAN NOT NULL DEFAULT FALSE');
             await db.query('ALTER TABLE "customers" ADD COLUMN IF NOT EXISTS "city" VARCHAR(255)');

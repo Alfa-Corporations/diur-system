@@ -6,7 +6,7 @@ import { logout } from '../redux/slices/authSlice';
 import localDBService from './localDBService';
 import { compressImage } from '../utils/imageCompression';
 import { getBusinessDate } from '../utils/orderDelivery';
-import type { LoginRequest, LoginResponse, RegisterRequest, CreateProductRequest, CreateInvoiceRequest, User, Product, Invoice, Order, OrderItem, Permission, CreateOrderDTO, Customer, Visit, Proforma, SyncEvent } from '../../../shared/types';
+import type { LoginRequest, LoginResponse, RegisterRequest, CreateProductRequest, CreateInvoiceRequest, User, Product, Invoice, Order, OrderItem, Permission, CreateOrderDTO, Customer, Visit, Proforma, PendingDeliveryProduct, SyncEvent } from '../../../shared/types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://diursystem.alfauzcat.com/api/v1';
 const BACKEND_BASE_HINT = API_BASE_URL.replace(/\/api\/v1$/, '');
@@ -795,6 +795,35 @@ class ApiService {
       });
     }
     return response.data;
+  }
+
+  /**
+   * Retrieves pending order lines and quantities not reserved by another
+   * pending direct-delivery invoice.
+   *
+   * @returns Pending products with customer, order, and delivery dates.
+   */
+  async getPendingDeliveryProducts(): Promise<PendingDeliveryProduct[]> {
+    if (this.isOffline()) throw new Error('Conéctate a internet para consultar los pendientes actualizados.');
+    const response = await this.api.get<{ products: PendingDeliveryProduct[] }>('/orders/pending-delivery-products');
+    return response.data.products;
+  }
+
+  /**
+   * Creates one invoice for pending lines belonging to one customer.
+   *
+   * @param customerId Customer shared by every order item.
+   * @param items Pending order-line IDs and quantities to invoice.
+   * @returns Invoice with its generated receipt identifiers.
+   */
+  async createPendingDeliveryInvoice(
+    customerId: number,
+    items: Array<{ orderItemId: number; quantity: number }>,
+  ): Promise<Invoice> {
+    if (this.isOffline()) throw new Error('Conéctate a internet para crear la factura de pendientes.');
+    const response = await this.api.post<{ invoice: Invoice }>('/invoices/pending-delivery', { customerId, items });
+    await localDBService.saveInvoice(response.data.invoice);
+    return response.data.invoice;
   }
 
   async createOrder(orderData: CreateOrderDTO): Promise<Order> {

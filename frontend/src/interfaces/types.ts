@@ -84,6 +84,7 @@ export interface Invoice {
   customerIdentification?: string;
   customerAddress?: string;
   deliveryStatus?: 'pending' | 'delivered';
+  pendingOrderDelivery?: boolean;
   deliveryEvidence?: string;
   hasDeliveryEvidence?: boolean;
   emailSentAt?: string;

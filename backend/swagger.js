@@ -160,6 +160,27 @@ const options = {
                         created: { type: "boolean", example: true }
                     }
                 },
+                PendingDeliveryInvoiceRequest: {
+                    type: "object",
+                    required: ["customerId", "items"],
+                    properties: {
+                        customerId: { type: "integer", minimum: 1, example: 12 },
+                        items: {
+                            type: "array",
+                            minItems: 1,
+                            maxItems: 100,
+                            items: {
+                                type: "object",
+                                required: ["orderItemId", "quantity"],
+                                properties: {
+                                    orderItemId: { type: "integer", minimum: 1, example: 14 },
+                                    quantity: { type: "integer", minimum: 1, example: 2 }
+                                }
+                            }
+                        }
+                    },
+                    example: { customerId: 12, items: [{ orderItemId: 14, quantity: 2 }, { orderItemId: 27, quantity: 1 }] }
+                },
                 LoginRequest: {
                     type: "object",
                     required: ["identifier", "password"],
@@ -313,6 +334,48 @@ const options = {
                         400: { description: "Solicitud o líneas inválidas." },
                         401: { description: "Autenticación requerida." },
                         403: { description: "Requiere permiso crear_orden." }
+                    }
+                }
+            },
+            "/orders/pending-delivery-products": {
+                get: {
+                    tags: ["Orders"],
+                    summary: "Listar productos pendientes de entrega sin facturar",
+                    description: "Devuelve las cantidades aún no entregadas de órdenes de venta activas. Resta las cantidades ya reservadas por facturas de entrega directa pendientes, sin modificar la orden. Requiere autenticación y permiso facturar_productos_pendientes; administradores tienen acceso automático.",
+                    security: [{ bearerAuth: [] }],
+                    parameters: [
+                        { name: "Authorization", in: "header", required: true, description: "Token JWT.", schema: { type: "string", example: "Bearer <token>" } }
+                    ],
+                    responses: {
+                        200: {
+                            description: "Líneas pendientes con cliente, orden, producto, precio y fecha comprometida.",
+                            content: { "application/json": { example: { products: [{ orderId: 41, orderType: "venta", orderStatus: "pendiente", orderCreatedAt: "2026-12-01T10:00:00Z", deliveryDate: "2026-12-03", customerId: 12, customerName: "Cliente Ejemplo", customerIdentification: "0991234567001", customerPhone: "0991234567", customerAddress: "Av. Principal 123", item: { id: 14, productId: 24, productName: "Colchón ortopédico", quantityRequested: 3, quantityProcessed: 1, reservedForDelivery: 0, remaining: 2, unitPrice: 125.25, dispatchStatus: "pendiente" } }] } } }
+                        },
+                        401: { description: "Autenticación requerida o token inválido." },
+                        403: { description: "Requiere permiso facturar_productos_pendientes." },
+                        500: { description: "Error consultando las órdenes pendientes." }
+                    }
+                }
+            },
+            "/invoices/pending-delivery": {
+                post: {
+                    tags: ["Invoices"],
+                    summary: "Crear comprobante para productos pendientes de entrega",
+                    description: "Crea una factura interna para una selección de productos del mismo cliente, incluso si pertenecen a distintas órdenes. La operación valida y bloquea las líneas dentro de una transacción, reserva las cantidades para evitar comprobantes duplicados y no reduce stock ni marca las órdenes entregadas. La entrega permanece pendiente hasta guardar evidencia y cerrar su estado. Requiere permiso facturar_productos_pendientes; administradores tienen acceso automático.",
+                    security: [{ bearerAuth: [] }],
+                    parameters: [
+                        { name: "Authorization", in: "header", required: true, description: "Token JWT.", schema: { type: "string", example: "Bearer <token>" } }
+                    ],
+                    requestBody: {
+                        required: true,
+                        content: { "application/json": { schema: { $ref: "#/components/schemas/PendingDeliveryInvoiceRequest" } } }
+                    },
+                    responses: {
+                        201: { description: "Factura creada con número de comprobante. Los productos continúan pendientes.", content: { "application/json": { example: { message: "Factura creada. Las cantidades seguirán pendientes hasta confirmar la entrega.", invoice: { id: 70, invoiceNumber: "INV-1796486400000-A1B2C3D4", invoiceNumberExternal: "DIR-20261205-A1B2C3D4", customerId: 12, customerName: "Cliente Ejemplo", total: 250.5, status: "pending", deliveryStatus: "pending", pendingOrderDelivery: true, items: [{ productId: 24, orderItemId: 14, quantity: 2, price: 125.25, total: 250.5 }] } } } } },
+                        400: { description: "Cliente/líneas inválidas, clientes mezclados, órdenes no aptas, cantidades pendientes insuficientes o duplicadas." },
+                        401: { description: "Autenticación requerida o token inválido." },
+                        403: { description: "Requiere permiso facturar_productos_pendientes." },
+                        404: { description: "Cliente u orden no encontrada." }
                     }
                 }
             },

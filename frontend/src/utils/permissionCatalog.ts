@@ -18,7 +18,7 @@ export const rolePermissionReferences: Record<User['role'], string[]> = {
   admin: [
     'gestionar_productos', 'crear_producto', 'leer_producto', 'actualizar_producto', 'eliminar_producto',
     'crear_factura', 'leer_factura', 'actualizar_factura', 'cancelar_factura', 'cerrar_entrega_factura', 'registrar_pago_factura',
-    'crear_orden', 'generar_prefactura', 'leer_orden', 'actualizar_orden', 'cancelar_orden', 'gestionar_items_orden',
+    'crear_orden', 'generar_prefactura', 'facturar_productos_pendientes', 'leer_orden', 'actualizar_orden', 'cancelar_orden', 'gestionar_items_orden',
     'crear_usuario', 'leer_usuario', 'actualizar_usuario', 'eliminar_usuario', 'gestionar_usuarios', 'crud_users', 'gestionar_permisos',
     'ver_dashboard', 'ver_reportes', 'acceso_pos', 'acceso_administrativo',
     'crear_clientes', 'leer_clientes', 'actualizar_clientes', 'eliminar_clientes', 'gestionar_visitas', 'leer_visitas', 'ver_totales'
@@ -92,6 +92,7 @@ export const permissionLabels: Record<string, string> = {
   cancelar_factura: 'Cancelar facturas',
   crear_orden: 'Crear órdenes',
   generar_prefactura: 'Generar prefacturas y preparar pedidos para fábrica por WhatsApp',
+  facturar_productos_pendientes: 'Crear comprobantes para productos pendientes y compartir por WhatsApp',
   leer_orden: 'Ver órdenes y pendientes',
   actualizar_orden: 'Despachar y actualizar órdenes',
   cancelar_orden: 'Cancelar órdenes',
